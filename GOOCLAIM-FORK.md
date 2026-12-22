@@ -57,6 +57,13 @@ docs) that every tenant's search should draw on alongside their own private data
   also has a `mode="before"` validator coercing `None → False` as a second line of defense for
   any construction path that never touches the DB at all (several existing tests do this).
 
+## A key's own end date
+`GET /api-keys/self` (`X-API-Key`) answers `{id, expiration_date}` for the calling key and nothing
+else (403 `api_key_refused` once it ended), so gooclaim-datasources-mcp can say when its master key ends (Gooclaim's Console → Keys and
+end dates). Upstream mails only a key's maker, and ours has no maker's address: a key ended on
+2026-12-10 and document search was dead for 12 days unnoticed. Pattern: GitLab's
+`/personal_access_tokens/self`.
+
 ## Deploy (auralixy)
 - Runs as Gooclaim "Data Sources"; backend + frontend images `vX.Y.Z-gck.N` via CI. Secrets via
   Azure Key Vault (ESO). SSO/cookie-only auth bridges into the Gooclaim portal session.

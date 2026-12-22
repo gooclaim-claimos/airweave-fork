@@ -1,8 +1,9 @@
 """API endpoints for managing API keys."""
 
+from typing import Optional
 from uuid import UUID
 
-from fastapi import Body, Depends, HTTPException
+from fastapi import Body, Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from airweave import crud, schemas
@@ -11,9 +12,14 @@ from airweave.api.context import ApiContext
 from airweave.api.router import TrailingSlashRouter
 from airweave.core import credentials
 from airweave.core.datetime_utils import utc_now_naive
+from airweave.core.exceptions import NotFoundException, PermissionException
 from airweave.domains.organizations import logic
+from airweave.schemas.api_key import APIKeySelf
 
 router = TrailingSlashRouter()
+
+#: Gooclaim: `/self` of a key that ended or is unknown (gooclaim-datasources-mcp reads it).
+KEY_REFUSED = "api_key_refused"
 
 
 @router.post("/", response_model=schemas.APIKey)
@@ -68,6 +74,27 @@ async def create_api_key(
     }
 
     return schemas.APIKey(**api_key_data)
+
+
+@router.get("/self", response_model=APIKeySelf)
+async def read_own_api_key(
+    *,
+    db: AsyncSession = Depends(deps.get_db),
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+) -> APIKeySelf:
+    """Gooclaim: the calling key's own end date, so its holder can be warned before it ends.
+
+    A key that ended or is unknown is a 403 whose detail is `KEY_REFUSED`, a word no other 403 here
+    has: an Airweave without this route answers 403 too ("not permitted for this operation"), and
+    the holder must not take that for an ended key.
+    """
+    if not x_api_key:
+        raise HTTPException(status_code=401, detail="API key required")
+    try:
+        api_key = await crud.api_key.get_by_key(db=db, key=x_api_key)
+    except (NotFoundException, PermissionException) as e:
+        raise HTTPException(status_code=403, detail=KEY_REFUSED) from e
+    return APIKeySelf.model_validate(api_key, from_attributes=True)
 
 
 @router.get("/{id}", response_model=schemas.APIKey)

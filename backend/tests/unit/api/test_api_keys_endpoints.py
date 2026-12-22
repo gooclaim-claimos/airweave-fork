@@ -17,8 +17,11 @@ from airweave.api.v1.endpoints.api_keys import (
     delete_api_key,
     read_api_key,
     read_api_keys,
+    read_own_api_key,
+    router,
     rotate_api_key,
 )
+from airweave.core.exceptions import NotFoundException, PermissionException
 from airweave.core.logging import logger
 from airweave.core.shared_models import AuthMethod
 from airweave.schemas.organization import Organization
@@ -56,6 +59,42 @@ def _make_fake_api_key_obj() -> MagicMock:
     key.modified_by_email = "testuser@example.com"
     key.encrypted_key = b"encrypted"
     return key
+
+
+class TestReadOwnApiKey:
+    """Gooclaim: a key learns when it ends, and nothing else."""
+
+    @pytest.mark.asyncio
+    async def test_says_the_end_date_and_never_the_key(self):
+        fake_key = _make_fake_api_key_obj()
+        with patch(
+            "airweave.crud.api_key.get_by_key", new_callable=AsyncMock, return_value=fake_key
+        ) as asked:
+            result = await read_own_api_key(db=AsyncMock(), x_api_key="ak_test1234")
+        assert asked.await_args.kwargs["key"] == "ak_test1234"
+        assert result.model_dump() == {
+            "id": fake_key.id,
+            "expiration_date": fake_key.expiration_date,
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("why", [NotFoundException("no"), PermissionException("expired")])
+    async def test_an_ended_or_unknown_key_is_403(self, why):
+        with patch("airweave.crud.api_key.get_by_key", new_callable=AsyncMock, side_effect=why):
+            with pytest.raises(HTTPException) as exc_info:
+                await read_own_api_key(db=AsyncMock(), x_api_key="ak_test1234")
+        assert (exc_info.value.status_code, exc_info.value.detail) == (403, "api_key_refused")
+
+    @pytest.mark.asyncio
+    async def test_no_key_is_401(self):
+        with pytest.raises(HTTPException) as exc_info:
+            await read_own_api_key(db=AsyncMock(), x_api_key=None)
+        assert exc_info.value.status_code == 401
+
+    def test_its_path_is_asked_before_an_id(self):
+        """`/self` after `/{id}` would be read as an id, which a key may not ask for."""
+        gets = [r.path for r in router.routes if "GET" in getattr(r, "methods", ())]
+        assert gets.index("/self") < gets.index("/{id}")
 
 
 class TestReadApiKey:

@@ -50,6 +50,15 @@ class APIKeyCreate(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class APIKeySelf(BaseModel):
+    """What a key may learn about itself (Gooclaim): when it ends, never its value or its maker."""
+
+    id: UUID
+    expiration_date: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class APIKeyUpdate(BaseModel):
     """Schema for updating an APIKey object."""
 
