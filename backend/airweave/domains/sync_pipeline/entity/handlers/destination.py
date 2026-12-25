@@ -80,7 +80,11 @@ class DestinationHandler(EntityActionHandler):
 
         entities = batch.get_entities_to_process()
         if entities:
-            saved = {entity_id: row.hash for (entity_id, _), row in batch.existing_map.items()}
+            saved = {
+                a.entity_id: row.hash
+                for a in batch.updates
+                if (row := batch.existing_map.get((a.entity_id, a.entity_definition_short_name)))
+            }
             await self._do_process_and_insert(
                 entities,
                 sync_context,
@@ -172,7 +176,7 @@ class DestinationHandler(EntityActionHandler):
             )
 
         replaces = replaces or {}
-        kept = self._keep_what_is_better(entities, replaces, runtime)
+        kept = self._keep_what_is_better(entities, processed, replaces, sync_context, runtime)
         if kept:
             processed = [
                 p
@@ -198,27 +202,42 @@ class DestinationHandler(EntityActionHandler):
     @staticmethod
     def _keep_what_is_better(
         entities: List["BaseEntity"],
+        processed: List["BaseEntity"],
         saved: Mapping[str, Optional[str]],
+        sync_context: "SyncContext",
         runtime: "SyncRuntime",
     ) -> Set[str]:
         """Gooclaim (T561): the ids whose earlier version stays in the library.
 
-        Those not read now, and those of the same file that come with no fewer parts missing
-        than what the library holds. Each document that is not whole is marked, so that the
-        next sync reads it again (``read_again.py``).
+        - Not read now.
+        - The same file, with no fewer parts missing than in what the library holds.
+        - The same file, held in part, of which nothing came now: a person stopped its second
+          reading, or it was refused. What is held is still its text.
+
+        A document that is not whole is marked, so that the next sync reads it again
+        (``read_again.py``).
         """
+        came = {p.data_sources_system_metadata.original_entity_id for p in processed}
         kept: Set[str] = set()
         for entity in entities:
             entity_id, meta = entity.entity_id, entity.data_sources_system_metadata
-            missing = runtime.incomplete.get(entity_id)
-            if entity_id not in runtime.unread and missing is None:
-                continue
             earlier = Mark.of(saved.get(entity_id), meta.hash)
             held = earlier.missing if earlier else None
+            missing = runtime.incomplete.get(entity_id)
+            if entity_id not in runtime.unread and missing is None:
+                if held is not None and entity_id not in came:
+                    kept.add(entity_id)
+                continue
             if missing is None or (held is not None and missing >= held):
                 kept.add(entity_id)
                 missing = held
-            meta.hash = to_save(earlier, missing, meta.hash, datetime.now(timezone.utc).date())
+            file_hash = meta.hash
+            meta.hash = to_save(earlier, missing, file_hash, datetime.now(timezone.utc).date())
+            if meta.hash == file_hash:
+                sync_context.logger.error(
+                    f"{entity_id} is given up until its file changes: "
+                    f"{'nothing' if missing is None else 'not all'} of it could be read"
+                )
         return kept
 
     async def _do_delete_by_ids(

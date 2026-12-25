@@ -22,6 +22,9 @@ from airweave.domains.sync_pipeline.exceptions import SyncFailureError
 
 #: The largest file the service takes.
 _LARGEST = 50 * 1024 * 1024
+#: How long upstream's converter may take for one file, in seconds: this converter speaks for
+#: itself to the stall detector (``MAY_TAKE_HOURS``), so it must end by itself.
+_UPSTREAM_WITHIN = 3600.0
 #: Refused for what the file is, not for what is in it: upstream's converter may still read it.
 _FOR_UPSTREAM = frozenset({"too_large", "not_a_pdf"})
 
@@ -85,7 +88,8 @@ class PdfAtReaderConverter(BaseTextConverter):
             text = await self._reader.read(load, tenant_id)
         except DocumentRefused as exc:
             if exc.reason in _FOR_UPSTREAM:
-                return (await self._upstream.convert_batch([path])).get(path)
+                async with asyncio.timeout(_UPSTREAM_WITHIN):
+                    return (await self._upstream.convert_batch([path])).get(path)
             logger.warning(f"[DocumentReading] a document is skipped: {exc.reason}")
             return None
         if not text.markdown.strip():  # page breaks alone are no text

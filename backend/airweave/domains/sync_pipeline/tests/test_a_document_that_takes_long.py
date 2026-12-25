@@ -90,8 +90,8 @@ def runtime() -> SyncRuntime:
 TODAY = datetime.now(timezone.utc).date()
 
 
-def mark(missing: object, entity_id: str = "a", days_ago: int = 0) -> str:
-    return f"read-again:{TODAY - timedelta(days=days_ago)}:{missing}:hash-{entity_id}"
+def mark(missing: object, entity_id: str = "a", days_ago: int = 0, tries: int = 1) -> str:
+    return f"read-again:{TODAY - timedelta(days=days_ago)}:{tries}:{missing}:hash-{entity_id}"
 
 
 def batch(
@@ -102,6 +102,7 @@ def batch(
     def action(kind: Any, entity_id: str) -> Any:
         made = MagicMock(spec=kind)
         made.entity_id, made.entity = entity_id, Entity(entity_id)
+        made.entity_definition_short_name = "Pdf"
         return made
 
     return EntityActionBatch(
@@ -192,7 +193,7 @@ async def test_a_second_reading_takes_the_place_of_the_first_only_when_it_is_bet
     work = batch(updates=["a"], saved={"a": mark(held, days_ago=2)})
     library, _ = await handled({"a": ReadAgain.with_missing("text", now)}, work)
     assert [what for what, _ in library.done[1:]] == done
-    assert hashes(work) == [mark(saved, days_ago=2)], "the first day stays"
+    assert hashes(work) == [mark(saved, days_ago=2, tries=2)], "the first day stays"
 
 
 async def test_another_version_of_the_file_takes_the_place_of_the_first_whatever_is_missing() -> (
@@ -205,11 +206,31 @@ async def test_another_version_of_the_file_takes_the_place_of_the_first_whatever
 
 
 @pytest.mark.parametrize("read", [ReadAgain(""), ReadAgain.with_missing("text", 1)])
-async def test_after_a_week_a_document_is_not_read_again(read: ReadAgain) -> None:
+@pytest.mark.parametrize(
+    ("days", "tries", "given_up"), [(7, 4, True), (40, 1, False), (6, 100, False)]
+)
+async def test_when_a_document_is_given_up(
+    read: ReadAgain, days: int, tries: int, given_up: bool
+) -> None:
     """A page nobody can ever read is not paid for in every sync for ever."""
-    work = batch(updates=["a"], saved={"a": mark(1, days_ago=7)})
+    work = batch(updates=["a"], saved={"a": mark(1, days_ago=days, tries=tries)})
     await handled({"a": read}, work)
-    assert hashes(work) == ["hash-a"]
+    expected = "hash-a" if given_up else mark(1, days_ago=days, tries=tries + 1)
+    assert hashes(work) == [expected]
+
+
+async def test_a_second_reading_that_is_refused_does_not_empty_the_library() -> None:
+    """A person stopped it: what the first one gave is still the document's text."""
+    work = batch(updates=["a"], saved={"a": mark(1)})
+    library, _ = await handled({"a": None}, work)
+    assert library.done[1:] == []
+    assert hashes(work) == ["hash-a"], "and it is not read again"
+
+
+async def test_a_mark_that_is_not_ours_does_not_stop_a_sync() -> None:
+    work = batch(updates=["a"], saved={"a": "read-again:x:y:z:hash-a"})
+    library, _ = await handled({"a": "text"}, work)
+    assert [what for what, _ in library.done[1:]] == ["delete", "insert"]
 
 
 async def test_a_converter_that_should_be_quick_is_not_spoken_for() -> None:
