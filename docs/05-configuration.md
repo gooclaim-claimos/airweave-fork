@@ -33,6 +33,16 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 | `CHUNKER_EMBEDDER` *(env)* | `model2vec` | — | `openai` uses `OPENAI_BASE_URL` for chunk boundaries, without the tenant header |
 | `CHUNKER_OPENAI_MODEL` *(env)* | `text-embedding-3-small` | — | Only with `CHUNKER_EMBEDDER=openai` |
 
+## Reading PDFs (gooclaim-common-data-extraction)
+
+| Variable | Default | Required | Notes |
+|---|---|---|---|
+| `DOCUMENT_READING_URL` | empty = off | — | Address of gooclaim-common-data-extraction, scheme and host. Set, every `.pdf` is read there; empty, here (text layer, else OCR) |
+| `AUTH_SERVICE_URL` | empty | with `DOCUMENT_READING_URL` | Address of gooclaim-auth, scheme and host |
+| `SERVICE_ACCOUNT_SECRET` | empty | with `DOCUMENT_READING_URL` | The secret of the service account `document-library`. A secret: never in a file of this repo |
+
+With the first set and one of the others missing, the backend and the worker do not start.
+
 ### Keys that must stay unset
 
 Each of these makes the backend call a provider directly, bypassing the gateway and

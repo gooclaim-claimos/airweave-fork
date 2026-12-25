@@ -65,6 +65,25 @@ Every call carries `x-litellm-customer-id` (organization id = tenant id),
 header names match the `gooclaim_shared.ai_usage` contract; the fork does not depend on
 `gooclaim-shared`, so they are written out here and must be kept in step by hand.
 
+## gooclaim-common-data-extraction — PDFs
+
+Off until `DOCUMENT_READING_URL` is set. Then a sync sends every `.pdf` to
+`POST /v1/documents` and asks `GET /v1/documents/{id}` until the Markdown is there
+(`domains/document_reading/`, `domains/converters/pdf_at_reader.py`). The pages come
+joined by the same mark as here (`domains/ocr/pages.py`), so a passage keeps its page.
+
+- **Who:** the machine token of `document-library` from gooclaim-auth, the tenant in
+  `X-Tenant-ID`. The file's name is not sent.
+- **A document that cannot be read** (not a PDF, locked, too long, stopped by a person) is
+  skipped like any other. A person stops one by cancelling it there; remove the file too, or the
+  next sync sends it again.
+- **The service away** for 10 minutes, or refusing us, fails the sync: skipping would leave
+  documents out and call the sync a success. One document may take 2 hours.
+- **The same file again** is not read twice while its answer is kept (72 hours), so a sync that is
+  run again goes on where it stood.
+- **Some pages unread:** the rest is taken, and an error line names the document's id and how many.
+- Word, PowerPoint, Excel, web pages and images are still read here.
+
 ## gooclaim-audit — webhooks
 
 Svix (bundled in compose) delivers upstream webhook events to subscribed endpoints.

@@ -30,6 +30,8 @@ backend/airweave/            FastAPI app (Python 3.13, Poetry)
   adapters/llm/anthropic.py  search LLM via ANTHROPIC_BASE_URL / ANTHROPIC_GATEWAY_MODEL
   domains/embedders/dense/openai.py     embeddings via OPENAI_BASE_URL
   domains/ocr/mistral/ocr_client.py     OCR via LLM_GATEWAY_URL /v1/ocr
+  domains/document_reading/  PDFs at gooclaim-common-data-extraction (off without DOCUMENT_READING_URL)
+  domains/converters/pdf_at_reader.py   the converter that uses it
   domains/ocr/pages.py       page boundaries -> chunk page_start/page_end
   platform/sources/gooclaim_upload.py, s3.py   Gooclaim connectors
   domains/temporal/worker/   Temporal worker (python -m airweave.domains.temporal.worker)

@@ -24,9 +24,16 @@ class ConverterRegistry(ConverterRegistryProtocol):
     Built once by the container factory with the resolved OCR provider.
     """
 
-    def __init__(self, ocr_provider: Optional[OcrProvider] = None) -> None:
-        """Build all converter instances and the extension mapping."""
-        pdf = PdfConverter(ocr_provider=ocr_provider)
+    def __init__(
+        self,
+        ocr_provider: Optional[OcrProvider] = None,
+        pdf_converter: Optional[BaseTextConverter] = None,
+    ) -> None:
+        """Build all converter instances and the extension mapping.
+
+        ``pdf_converter`` (Gooclaim) takes the place of upstream's for PDFs.
+        """
+        pdf = pdf_converter or PdfConverter(ocr_provider=ocr_provider)
         doc = DocConverter(ocr_provider=ocr_provider)
         docx = DocxConverter(ocr_provider=ocr_provider)
         pptx = PptxConverter(ocr_provider=ocr_provider)

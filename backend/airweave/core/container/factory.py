@@ -13,6 +13,7 @@ Design principles:
 import os
 from typing import Optional
 
+import httpx
 from prometheus_client import CollectorRegistry
 
 from airweave.adapters.analytics.posthog import PostHogTracker
@@ -73,9 +74,12 @@ from airweave.domains.collections.vector_db_deployment_metadata_repository impor
     VectorDbDeploymentMetadataRepository,
 )
 from airweave.domains.connections.repository import ConnectionRepository
+from airweave.domains.converters.pdf_at_reader import PdfAtReaderConverter
 from airweave.domains.converters.registry import ConverterRegistry
 from airweave.domains.credentials.repository import IntegrationCredentialRepository
 from airweave.domains.credentials.service import IntegrationCredentialService
+from airweave.domains.document_reading.client import DocumentReader
+from airweave.domains.document_reading.machine_token import MachineToken
 from airweave.domains.embedders.config import (
     DENSE_EMBEDDER,
     EMBEDDING_DIMENSIONS,
@@ -358,7 +362,9 @@ def create_container(settings: Settings) -> Container:
     # -----------------------------------------------------------------
     acl_membership_repo = AccessControlMembershipRepository()
     access_broker = AccessBroker(acl_repo=acl_membership_repo)
-    converter_registry = ConverterRegistry(ocr_provider=ocr_provider)
+    converter_registry = ConverterRegistry(
+        ocr_provider=ocr_provider, pdf_converter=_create_pdf_converter(settings)
+    )
     chunk_embed_processor = ChunkEmbedProcessor(
         converter_registry=converter_registry,
         dense_embedder=dense_embedder,
@@ -747,6 +753,17 @@ def _create_circuit_breaker() -> CircuitBreaker:
     for 2 minutes before being retried (half-open state).
     """
     return InMemoryCircuitBreaker(cooldown_seconds=120)
+
+
+def _create_pdf_converter(settings: Settings) -> Optional[PdfAtReaderConverter]:
+    """Gooclaim (T561): PDFs at the reading service, or None to read them here."""
+    if not settings.DOCUMENT_READING_URL:
+        return None
+    if not settings.AUTH_SERVICE_URL or not settings.SERVICE_ACCOUNT_SECRET:
+        raise ValueError("DOCUMENT_READING_URL needs AUTH_SERVICE_URL and SERVICE_ACCOUNT_SECRET")
+    http = httpx.AsyncClient()
+    token = MachineToken(http, settings.AUTH_SERVICE_URL, settings.SERVICE_ACCOUNT_SECRET)
+    return PdfAtReaderConverter(DocumentReader(http, settings.DOCUMENT_READING_URL, token))
 
 
 def _create_ocr_provider(

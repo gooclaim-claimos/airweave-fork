@@ -218,6 +218,13 @@ class Settings(BaseSettings):
     AZURE_DI_ENDPOINT: Optional[str] = None
     AZURE_DI_KEY: Optional[str] = None
 
+    # Gooclaim (T561): PDFs are read by gooclaim-common-data-extraction. Empty URL = off: they
+    # are read here. With it, the other two are needed: this service's own machine token comes
+    # from gooclaim-auth. Both addresses are scheme and host, no path.
+    DOCUMENT_READING_URL: str = ""
+    AUTH_SERVICE_URL: str = ""
+    SERVICE_ACCOUNT_SECRET: str = ""
+
     # Temporal configuration
     TEMPORAL_HOST: str = "localhost"
     TEMPORAL_PORT: int = 7233
