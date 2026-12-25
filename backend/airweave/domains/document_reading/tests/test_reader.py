@@ -226,6 +226,7 @@ async def test_pages_nobody_could_read(
     service.asked = [{**READ, "pages": [nobody, {"page": 2, "parser": "poppler"}]}]
     some = (await converter.convert_batch([path]))[path]
     assert isinstance(some, ReadAgain) and some == READ["markdown"]
+    assert some.missing == 1
     service.asked = [{**READ, "markdown": PAGE_JOIN, "pages": [nobody, nobody]}]
     none = (await converter.convert_batch([path]))[path]
     assert isinstance(none, ReadAgain) and none == ""
@@ -270,3 +271,18 @@ async def test_a_wrong_secret_fails_at_once(
     with pytest.raises(SyncFailureError, match="no token: HTTP 401"):
         await converter.convert_batch([pdf()])
     assert service.waits == []
+
+
+async def test_an_unexpected_error_leaves_out_that_document_alone(
+    service: StandIn,
+    converter: PdfAtReaderConverter,
+    pdf: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def breaks(*_: Any) -> dict[str, str]:
+        raise RuntimeError("words of a person")
+
+    monkeypatch.setattr(Upstream, "convert_batch", breaks)
+    service.sent = [(415, {}), (202, {"document_id": ID})]
+    read = await converter.convert_batch([pdf(name="1.pdf"), pdf(name="2.pdf")])
+    assert set(read.values()) == {"", READ["markdown"]}

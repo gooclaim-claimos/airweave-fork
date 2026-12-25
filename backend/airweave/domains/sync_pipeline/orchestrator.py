@@ -203,12 +203,12 @@ class SyncOrchestrator:
         """Gooclaim (T561): tell the stall detector that documents are being read.
 
         It ends a sync whose last batch is 15 minutes old, and one long document may be read
-        for longer. Only while a conversion is under way: a sync stuck anywhere else is still
-        found.
+        for longer. Only while a converter that may take hours is at work: a sync stuck
+        anywhere else is still found.
         """
         while True:
             await asyncio.sleep(_ALIVE_EVERY_SECONDS)
-            if self.runtime.batches_converting > 0:
+            if self.runtime.long_conversions > 0:
                 try:
                     await self._publish_acl_heartbeat()
                 except Exception as e:

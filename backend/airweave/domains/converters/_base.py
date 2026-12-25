@@ -13,6 +13,9 @@ from airweave.domains.ocr.protocols import OcrProvider
 class BaseTextConverter(ABC):
     """Base class for all text converters."""
 
+    #: Gooclaim: one batch may rightly take hours, and the converter ends it itself.
+    MAY_TAKE_HOURS = False
+
     @abstractmethod
     async def convert_batch(self, file_paths: List[str]) -> Dict[str, str]:
         """Batch convert files to markdown text.

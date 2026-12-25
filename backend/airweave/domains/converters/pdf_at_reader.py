@@ -39,6 +39,8 @@ class PdfAtReaderConverter(BaseTextConverter):
       with a tenant's documents left out.
     """
 
+    MAY_TAKE_HOURS = True
+
     def __init__(self, reader: DocumentReader, upstream: BaseTextConverter) -> None:
         """Hold the reader, shared by every sync of the process, and upstream's converter."""
         self._reader = reader
@@ -60,6 +62,19 @@ class PdfAtReaderConverter(BaseTextConverter):
         return {path: task.result() for path, task in tasks.items()}
 
     async def _read(self, path: str, tenant_id: str) -> Optional[str]:
+        """One file. Whatever is wrong with it leaves the others of the batch alone."""
+        try:
+            return await self._read_or_raise(path, tenant_id)
+        except (ReaderUnavailable, SyncFailureError):
+            raise
+        except DocumentNotFinished as exc:
+            why = str(exc)
+        except Exception as exc:  # the kind only: an error's words can name the file
+            why = type(exc).__name__
+        logger.error(f"[DocumentReading] a document is left for the next sync: {why}")
+        return ReadAgain("")
+
+    async def _read_or_raise(self, path: str, tenant_id: str) -> Optional[str]:
         async def load() -> bytes:
             async with aiofiles.open(path, "rb") as file:
                 return await file.read()
@@ -73,11 +88,8 @@ class PdfAtReaderConverter(BaseTextConverter):
                 return (await self._upstream.convert_batch([path])).get(path)
             logger.warning(f"[DocumentReading] a document is skipped: {exc.reason}")
             return None
-        except (DocumentNotFinished, OSError) as exc:
-            # an OSError names the file, and a file's name is often a person's
-            why = str(exc) if isinstance(exc, DocumentNotFinished) else type(exc).__name__
-            logger.error(f"[DocumentReading] a document is left for the next sync: {why}")
-            return ReadAgain("")
         if not text.markdown.strip():  # page breaks alone are no text
             return ReadAgain("") if text.pages_missing else None
-        return ReadAgain(text.markdown) if text.pages_missing else text.markdown
+        if text.pages_missing:
+            return ReadAgain.with_missing(text.markdown, text.pages_missing)
+        return text.markdown

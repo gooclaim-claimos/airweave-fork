@@ -8,7 +8,7 @@ are injected directly into their consumers via constructor DI.
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, List, Optional, Set
+from typing import TYPE_CHECKING, Dict, List, Optional, Set
 
 if TYPE_CHECKING:
     from airweave.domains.sync_pipeline.pipeline.entity_tracker import EntityTracker
@@ -32,9 +32,9 @@ class SyncRuntime:
     destinations: List["BaseDestination"] = field(default_factory=list)
     # Gooclaim (T561): entities the next sync reads again though their file has not changed,
     # by id. ``unread``: nothing of them was read now, so what the library holds of an earlier
-    # version stays. ``incomplete``: read, with parts missing.
+    # version stays. ``incomplete``: read, and how many parts are missing.
     unread: Set[str] = field(default_factory=set)
-    incomplete: Set[str] = field(default_factory=set)
-    # How many batches are being converted now. A document may be read for hours, and the
+    incomplete: Dict[str, int] = field(default_factory=dict)
+    # How many batches are now at a converter that may take hours (``MAY_TAKE_HOURS``). The
     # stall detector is told so meanwhile (``SyncOrchestrator._say_it_is_alive``).
-    batches_converting: int = 0
+    long_conversions: int = 0

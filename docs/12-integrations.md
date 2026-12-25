@@ -80,7 +80,10 @@ joined by the same mark as here (`domains/ocr/pages.py`), so a passage keeps its
 - **A document that could not be read now** is skipped with an error line, and the next sync reads it
   again, though its file has not changed. An earlier version stays in the library meanwhile.
 - **Pages missing:** the rest is used at once, and the next sync asks again. The service then
-  reads only the missing pages while it still has the others (72 hours).
+  reads only the missing pages while it still has the others (72 hours). A second reading takes the
+  place of the first only when fewer pages are missing.
+- **Neither goes on for ever:** seven days after the first time the document is taken as it is, until
+  its file changes (`sync_pipeline/entity/read_again.py`).
 - **The service away** for 10 minutes, or refusing us, fails the sync: ending as a success would
   leave documents out unseen. A sync that is run again goes on where it stood: the same file is not
   read twice while its answer is kept.

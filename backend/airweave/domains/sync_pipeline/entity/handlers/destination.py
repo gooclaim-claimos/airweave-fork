@@ -5,7 +5,8 @@ with retry logic and soft-fail support.
 """
 
 import asyncio
-from typing import TYPE_CHECKING, Awaitable, Callable, List, Sequence
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Awaitable, Callable, List, Mapping, Optional, Set
 
 import httpcore
 import httpx
@@ -17,6 +18,7 @@ from airweave.domains.sync_pipeline.entity.actions import (
     EntityUpdateAction,
 )
 from airweave.domains.sync_pipeline.entity.handlers.protocol import EntityActionHandler
+from airweave.domains.sync_pipeline.entity.read_again import Mark, to_save
 from airweave.domains.sync_pipeline.exceptions import SyncFailureError
 from airweave.domains.sync_pipeline.protocols import ChunkEmbedProcessorProtocol
 from airweave.platform.destinations._base import BaseDestination
@@ -78,8 +80,12 @@ class DestinationHandler(EntityActionHandler):
 
         entities = batch.get_entities_to_process()
         if entities:
+            saved = {entity_id: row.hash for (entity_id, _), row in batch.existing_map.items()}
             await self._do_process_and_insert(
-                entities, sync_context, runtime, replaces=[a.entity_id for a in batch.updates]
+                entities,
+                sync_context,
+                runtime,
+                replaces={a.entity_id: saved.get(a.entity_id) for a in batch.updates},
             )
 
         if batch.deletes:
@@ -110,7 +116,9 @@ class DestinationHandler(EntityActionHandler):
         entity_ids = [a.entity_id for a in actions]
         entities = [a.entity for a in actions]
         sync_context.logger.debug(f"[{self.name}] Updating {len(entities)} entities")
-        await self._do_process_and_insert(entities, sync_context, runtime, replaces=entity_ids)
+        await self._do_process_and_insert(
+            entities, sync_context, runtime, replaces=dict.fromkeys(entity_ids)
+        )
 
     async def handle_deletes(
         self,
@@ -144,11 +152,12 @@ class DestinationHandler(EntityActionHandler):
         entities: List["BaseEntity"],
         sync_context: "SyncContext",
         runtime: "SyncRuntime",
-        replaces: Sequence[str] = (),
+        replaces: Optional[Mapping[str, Optional[str]]] = None,
     ) -> None:
         """Process entities through ChunkEmbedProcessor and insert into destinations.
 
-        ``replaces``: ids whose earlier version goes. Gooclaim (T561): it goes when the new
+        ``replaces``: ids whose earlier version goes, each with the hash saved for it.
+        Gooclaim (T561): it goes when the new
         one is ready, right before it is written. Upstream deleted it first: a document was
         out of the library for as long as it was read, and for good when that failed.
         """
@@ -162,9 +171,15 @@ class DestinationHandler(EntityActionHandler):
                 f"{proc_elapsed:.1f}s for {len(entities)} entities"
             )
 
-        self._have_read_again(entities, runtime)
-
-        old = [entity_id for entity_id in replaces if entity_id not in runtime.unread]
+        replaces = replaces or {}
+        kept = self._keep_what_is_better(entities, replaces, runtime)
+        if kept:
+            processed = [
+                p
+                for p in processed
+                if p.data_sources_system_metadata.original_entity_id not in kept
+            ]
+        old = [entity_id for entity_id in replaces if entity_id not in kept]
         if old:
             await self._do_delete_by_ids(old, "update_delete", sync_context)
 
@@ -181,17 +196,30 @@ class DestinationHandler(EntityActionHandler):
             )
 
     @staticmethod
-    def _have_read_again(entities: List["BaseEntity"], runtime: "SyncRuntime") -> None:
-        """Gooclaim (T561): what was not read, or not whole, is read again by the next sync.
+    def _keep_what_is_better(
+        entities: List["BaseEntity"],
+        saved: Mapping[str, Optional[str]],
+        runtime: "SyncRuntime",
+    ) -> Set[str]:
+        """Gooclaim (T561): the ids whose earlier version stays in the library.
 
-        The metadata handler saves each entity's hash after this, and a file whose hash is the
-        same is "unchanged" for ever. So these get one that no file has. They are saved all the
-        same: a document the database does not know is never deleted when its file is.
+        Those not read now, and those of the same file that come with no fewer parts missing
+        than what the library holds. Each document that is not whole is marked, so that the
+        next sync reads it again (``read_again.py``).
         """
+        kept: Set[str] = set()
         for entity in entities:
-            if entity.entity_id in runtime.unread or entity.entity_id in runtime.incomplete:
-                meta = entity.data_sources_system_metadata
-                meta.hash = f"read-again:{meta.hash}"
+            entity_id, meta = entity.entity_id, entity.data_sources_system_metadata
+            missing = runtime.incomplete.get(entity_id)
+            if entity_id not in runtime.unread and missing is None:
+                continue
+            earlier = Mark.of(saved.get(entity_id), meta.hash)
+            held = earlier.missing if earlier else None
+            if missing is None or (held is not None and missing >= held):
+                kept.add(entity_id)
+                missing = held
+            meta.hash = to_save(earlier, missing, meta.hash, datetime.now(timezone.utc).date())
+        return kept
 
     async def _do_delete_by_ids(
         self,

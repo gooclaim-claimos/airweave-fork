@@ -14,6 +14,16 @@ class ReadAgain(str):
     Empty: nothing could be read now, and an earlier version of the document stays.
     """
 
+    #: How many parts (pages) of the document are missing in the text.
+    missing: int = 0
+
+    @classmethod
+    def with_missing(cls, text: str, missing: int) -> "ReadAgain":
+        """Text of which ``missing`` parts are not there."""
+        made = cls(text)
+        made.missing = missing
+        return made
+
 
 class ConverterRegistryProtocol(Protocol):
     """Registry that maps file extensions to converter instances."""

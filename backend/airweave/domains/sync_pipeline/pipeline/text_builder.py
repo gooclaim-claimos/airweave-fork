@@ -335,13 +335,14 @@ class TextualRepresentationBuilder:
 
             for i in range(0, len(entity_key_pairs), batch_size):
                 sub_batch = entity_key_pairs[i : i + batch_size]
-                runtime.batches_converting += 1
+                long = getattr(converter, "MAY_TAKE_HOURS", False) is True
+                runtime.long_conversions += long
                 try:
                     failures = await self._convert_sub_batch(
                         converter, sub_batch, sync_context, runtime
                     )
                 finally:
-                    runtime.batches_converting -= 1
+                    runtime.long_conversions -= long
                 failed_entities.extend(failures)
 
         return failed_entities
@@ -375,8 +376,10 @@ class TextualRepresentationBuilder:
             for entity, key in sub_batch:
                 text_content = results.get(key)
                 if isinstance(text_content, ReadAgain) and runtime is not None:
-                    again = runtime.incomplete if text_content else runtime.unread
-                    again.add(entity.entity_id)
+                    if text_content:
+                        runtime.incomplete[entity.entity_id] = text_content.missing
+                    else:
+                        runtime.unread.add(entity.entity_id)
 
                 if not text_content:
                     sync_context.logger.warning(
