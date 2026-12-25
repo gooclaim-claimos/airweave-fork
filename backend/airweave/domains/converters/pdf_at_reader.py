@@ -3,35 +3,49 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Dict, List, Optional
 
 import aiofiles
 
 from airweave.core.gateway_tenant import current_gateway_tenant
 from airweave.core.logging import logger
-from airweave.domains.converters._base import BaseTextConverter, HybridDocumentConverter
+from airweave.domains.converters._base import BaseTextConverter
+from airweave.domains.converters.protocols import ReadAgain
 from airweave.domains.document_reading.client import (
+    DocumentNotFinished,
     DocumentReader,
     DocumentRefused,
     ReaderUnavailable,
 )
 from airweave.domains.sync_pipeline.exceptions import SyncFailureError
 
+#: The largest file the service takes.
+_LARGEST = 50 * 1024 * 1024
+#: Refused for what the file is, not for what is in it: upstream's converter may still read it.
+_FOR_UPSTREAM = frozenset({"too_large", "not_a_pdf"})
+
 
 class PdfAtReaderConverter(BaseTextConverter):
     """Takes the place of ``PdfConverter`` when the reading service is configured.
 
-    A document that cannot be read is skipped, as any converter's. A service that is away
-    fails the sync, so that it is seen and run again: skipping would leave a tenant's documents
-    out of its library and call the sync a success.
+    What becomes of a document is told apart:
+
+    - read: its text; ``ReadAgain`` when pages are missing;
+    - too large for the service, or no PDF: upstream's converter reads it, as before;
+    - cannot be read, or stopped by a person: skipped, until the file changes;
+    - could not be read now: skipped, and read again by the next sync (an empty ``ReadAgain``);
+    - the service is away: the sync fails, so that it is seen, rather than ending as a success
+      with a tenant's documents left out.
     """
 
-    def __init__(self, reader: DocumentReader) -> None:
-        """Hold the reader; it is shared by every sync of the process."""
+    def __init__(self, reader: DocumentReader, upstream: BaseTextConverter) -> None:
+        """Hold the reader, shared by every sync of the process, and upstream's converter."""
         self._reader = reader
+        self._upstream = upstream
 
     async def convert_batch(self, file_paths: List[str]) -> Dict[str, Optional[str]]:
-        """Read every file, side by side. ``None`` for one that cannot be read."""
+        """Read every file, side by side."""
         tenant_id = current_gateway_tenant()
         if tenant_id is None:
             raise SyncFailureError("a document is read for a tenant, and none is set")
@@ -51,14 +65,19 @@ class PdfAtReaderConverter(BaseTextConverter):
                 return await file.read()
 
         try:
-            markdown = await self._reader.read(load, tenant_id)
+            if os.path.getsize(path) > _LARGEST:
+                raise DocumentRefused("too_large")
+            text = await self._reader.read(load, tenant_id)
         except DocumentRefused as exc:
-            if exc.reason == "not_a_pdf":  # plain text under a PDF's name, as before
-                return HybridDocumentConverter._try_read_as_text(path)
+            if exc.reason in _FOR_UPSTREAM:
+                return (await self._upstream.convert_batch([path])).get(path)
             logger.warning(f"[DocumentReading] a document is skipped: {exc.reason}")
             return None
-        except OSError as exc:  # its file is gone: the others of the batch are read
-            logger.warning(f"[DocumentReading] a file could not be opened: {type(exc).__name__}")
-            return None
-        # page breaks alone are no text
-        return markdown if markdown.strip() else None
+        except (DocumentNotFinished, OSError) as exc:
+            # an OSError names the file, and a file's name is often a person's
+            why = str(exc) if isinstance(exc, DocumentNotFinished) else type(exc).__name__
+            logger.error(f"[DocumentReading] a document is left for the next sync: {why}")
+            return ReadAgain("")
+        if not text.markdown.strip():  # page breaks alone are no text
+            return ReadAgain("") if text.pages_missing else None
+        return ReadAgain(text.markdown) if text.pages_missing else text.markdown

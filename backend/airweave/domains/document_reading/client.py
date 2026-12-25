@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
 
 import httpx
@@ -16,9 +17,9 @@ import httpx
 from airweave.core.logging import logger
 from airweave.domains.document_reading.machine_token import MachineToken, NoToken, TokenRefused
 
-#: How long one document may take from sending to answer, in seconds. The next sync sends
-#: the file again and finds the reading where it stands.
-_READ_WITHIN = 2 * 3600.0
+#: How long one document may take from sending to answer, in seconds. Long, for many may wait
+#: before it; the service ends every reading itself, so this is only for one that does not.
+_READ_WITHIN = 24 * 3600.0
 #: How long the service may be away in one stretch before a sync is failed for it.
 _AWAY_FOR = 600.0
 #: The wait between two asks when the service names none, and the longest it may name.
@@ -40,8 +41,22 @@ class DocumentRefused(Exception):
         self.reason = reason
 
 
+class DocumentNotFinished(Exception):
+    """This document could not be read now, and may be the next time."""
+
+
 class ReaderUnavailable(Exception):
-    """The service is away, refuses us, or did not finish. Not the document's fault."""
+    """The service is away or refuses us: no document can be read."""
+
+
+@dataclass(frozen=True)
+class DocumentText:
+    """What was read of a document."""
+
+    #: the pages in order, a form feed between two
+    markdown: str
+    #: how many pages nobody could read; they are empty in the Markdown
+    pages_missing: int
 
 
 class DocumentReader:
@@ -61,12 +76,12 @@ class DocumentReader:
         self._sleep = sleep
         self._sending = asyncio.Semaphore(_SENT_AT_ONCE)
 
-    async def read(self, load: Callable[[], Awaitable[bytes]], tenant_id: str) -> str:
-        """Return the document's Markdown, a form feed between two pages.
+    async def read(self, load: Callable[[], Awaitable[bytes]], tenant_id: str) -> DocumentText:
+        """Return the document's text.
 
         ``load`` gives the file's bytes; it is asked each time the file is sent, so that the
-        file is not held in memory while it is read. Raises ``DocumentRefused`` and
-        ``ReaderUnavailable``.
+        file is not held in memory while it is read. Raises ``DocumentRefused``,
+        ``DocumentNotFinished`` and ``ReaderUnavailable``.
         """
         try:
             async with asyncio.timeout(_READ_WITHIN):
@@ -75,10 +90,10 @@ class DocumentReader:
                         document_id = await self._send(await load(), tenant_id)
                     answer = await self._ask_until_it_is_there(document_id, tenant_id)
                     if answer is not None:
-                        return self._markdown_of(answer, document_id)
+                        return self._text_of(answer, document_id)
         except TimeoutError:
-            raise ReaderUnavailable("the document was not read in time") from None
-        raise ReaderUnavailable("the document could not be read to its end")
+            raise DocumentNotFinished("it was not read in time") from None
+        raise DocumentNotFinished("it could not be read to its end")
 
     async def _send(self, data: bytes, tenant_id: str) -> str:
         response = await self._call("POST", self._url, tenant_id, data)
@@ -111,18 +126,18 @@ class DocumentReader:
             await self._sleep(self._wait(response))
 
     @staticmethod
-    def _markdown_of(answer: dict[str, Any], document_id: str) -> str:
+    def _text_of(answer: dict[str, Any], document_id: str) -> DocumentText:
         markdown, pages = answer.get("markdown"), answer.get("pages")
         if not isinstance(markdown, str) or not isinstance(pages, list):
             raise ReaderUnavailable("the answer has another shape than agreed")
         missing = sum(1 for page in pages if page.get("parser") is None)
         if pages and missing == len(pages):
-            raise ReaderUnavailable("no page could be read")
+            raise DocumentNotFinished("no page could be read")
         if missing:
             logger.error(
                 f"[DocumentReading] {document_id}: {missing} of {len(pages)} pages missing"
             )
-        return markdown
+        return DocumentText(markdown=markdown, pages_missing=missing)
 
     async def _call(
         self, method: str, url: str, tenant_id: str, data: Optional[bytes] = None

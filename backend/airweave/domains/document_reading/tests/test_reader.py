@@ -12,7 +12,10 @@ import pytest
 
 from airweave.core.container.factory import _create_pdf_converter
 from airweave.core.gateway_tenant import set_gateway_tenant
+from airweave.domains.converters import pdf_at_reader
+from airweave.domains.converters._base import BaseTextConverter
 from airweave.domains.converters.pdf_at_reader import PdfAtReaderConverter
+from airweave.domains.converters.protocols import ReadAgain
 from airweave.domains.converters.registry import ConverterRegistry
 from airweave.domains.document_reading import client as module
 from airweave.domains.document_reading.client import DocumentReader
@@ -33,6 +36,13 @@ READING = httpx.Response(200, json={"status": "reading"}, headers={"Retry-After"
 
 def failed(reason: str) -> dict[str, str]:
     return {"status": "failed", "reason": reason}
+
+
+class Upstream(BaseTextConverter):
+    """Airweave's own converter."""
+
+    async def convert_batch(self, file_paths: list[str]) -> dict[str, str]:
+        return dict.fromkeys(file_paths, "read here")
 
 
 class StandIn:
@@ -78,7 +88,8 @@ async def converter(service: StandIn) -> AsyncIterator[PdfAtReaderConverter]:
     set_gateway_tenant(TENANT)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as http:
         token = MachineToken(http, "http://auth.test", "the-secret")
-        yield PdfAtReaderConverter(DocumentReader(http, "http://reader.test/", token, sleep))
+        reader = DocumentReader(http, "http://reader.test/", token, sleep)
+        yield PdfAtReaderConverter(reader, upstream=Upstream())
     set_gateway_tenant(None)
 
 
@@ -112,30 +123,39 @@ async def test_a_file_is_sent_and_its_markdown_fetched(
     assert len(service.of("GET")) == 3
 
 
-@pytest.mark.parametrize("reason", ["not_readable", "too_large", "stopped"])
+@pytest.mark.parametrize("reason", ["not_readable", "stopped"])
 async def test_a_document_that_cannot_be_read_is_skipped_and_the_others_are_not(
     reason: str, service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
 ) -> None:
     service.asked = [failed(reason), READ]
     paths = [pdf(name="1.pdf"), pdf(name="2.pdf"), str(Path(pdf()).parent / "gone.pdf")]
     read = await converter.convert_batch(paths)
-    assert sorted(map(str, read.values())) == ["None", "None", READ["markdown"]]
+    assert set(read.values()) == {"", None, READ["markdown"]}
+    assert isinstance(read[paths[2]], ReadAgain), "the next sync looks for the file again"
 
 
-async def test_one_too_large_at_the_door_is_skipped(
-    service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
+@pytest.mark.parametrize("sent", [(413, {}), (415, {})])
+async def test_what_the_service_does_not_take_is_read_here_as_before(
+    sent: Any, service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
 ) -> None:
-    service.sent = [(413, {"code": "file_too_large"})]
+    service.sent = [sent]
     path = pdf()
-    assert await converter.convert_batch([path]) == {path: None}
+    assert await converter.convert_batch([path]) == {path: "read here"}
 
 
-async def test_plain_text_under_a_pdfs_name_is_still_read_as_text(
-    service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
+async def test_too_many_pages_and_a_large_file_are_read_here_too(
+    service: StandIn,
+    converter: PdfAtReaderConverter,
+    pdf: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    service.sent = [(415, {"code": "not_a_pdf"})]
-    path = pdf(b"These are plain words in a file.")
-    assert await converter.convert_batch([path]) == {path: "These are plain words in a file."}
+    service.asked = [failed("too_large")]
+    path = pdf()
+    assert await converter.convert_batch([path]) == {path: "read here"}
+    monkeypatch.setattr(pdf_at_reader, "_LARGEST", 5)
+    service.calls.clear()
+    assert await converter.convert_batch([path]) == {path: "read here"}
+    assert service.calls == [], "it is not even loaded"
 
 
 @pytest.mark.parametrize("answer", [(404, {}), failed("not_finished")])
@@ -148,12 +168,14 @@ async def test_an_answer_that_is_gone_or_went_wrong_is_asked_for_anew(
     assert len(service.of("POST")) == 2
 
 
-async def test_a_reading_that_goes_wrong_every_time_fails_the_sync(
+async def test_a_reading_that_goes_wrong_every_time_is_left_for_the_next_sync(
     service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
 ) -> None:
+    """One document does not keep the others out of the library."""
     service.asked = [failed("not_finished")]
-    with pytest.raises(SyncFailureError):
-        await converter.convert_batch([pdf()])
+    path = pdf()
+    left = (await converter.convert_batch([path]))[path]
+    assert isinstance(left, ReadAgain) and left == ""
     assert len(service.of("POST")) == 3
 
 
@@ -199,13 +221,14 @@ async def test_an_old_token_is_renewed_once_and_a_refusal_ends_it(
 async def test_pages_nobody_could_read(
     service: StandIn, converter: PdfAtReaderConverter, pdf: Callable[..., str]
 ) -> None:
-    """Some missing: the rest is worth having. All missing: that is the service's trouble."""
+    """Some missing: the rest is used, and the next sync asks again. All: nothing to use."""
     path, nobody = pdf(), {"page": 1, "parser": None}
     service.asked = [{**READ, "pages": [nobody, {"page": 2, "parser": "poppler"}]}]
-    assert await converter.convert_batch([path]) == {path: READ["markdown"]}
+    some = (await converter.convert_batch([path]))[path]
+    assert isinstance(some, ReadAgain) and some == READ["markdown"]
     service.asked = [{**READ, "markdown": PAGE_JOIN, "pages": [nobody, nobody]}]
-    with pytest.raises(SyncFailureError, match="no page"):
-        await converter.convert_batch([path])
+    none = (await converter.convert_batch([path]))[path]
+    assert isinstance(none, ReadAgain) and none == ""
 
 
 async def test_a_document_without_a_word_is_skipped(
@@ -231,10 +254,10 @@ def test_it_is_off_until_its_address_is_given() -> None:
             DOCUMENT_READING_URL=url, AUTH_SERVICE_URL=auth, SERVICE_ACCOUNT_SECRET=secret
         )
 
-    assert _create_pdf_converter(settings("", "", "")) is None
+    assert _create_pdf_converter(settings("", "", ""), None) is None
     with pytest.raises(ValueError, match="SERVICE_ACCOUNT_SECRET"):
-        _create_pdf_converter(settings("http://reader.test", "http://auth.test", ""))
-    made = _create_pdf_converter(settings("http://reader.test", "http://auth.test", "s"))
+        _create_pdf_converter(settings("http://reader.test", "http://auth.test", ""), None)
+    made = _create_pdf_converter(settings("http://reader.test", "http://auth.test", "s"), None)
     registry = ConverterRegistry(pdf_converter=made)
     assert registry.for_extension(".pdf") is made
     assert registry.for_extension(".docx") is not made

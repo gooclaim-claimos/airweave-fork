@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from airweave.core.shared_models import AirweaveFieldFlag
-from airweave.domains.converters.protocols import ConverterRegistryProtocol
+from airweave.domains.converters.protocols import ConverterRegistryProtocol, ReadAgain
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError, SyncFailureError
 from airweave.domains.sync_pipeline.file_types import SUPPORTED_FILE_EXTENSIONS
 from airweave.platform.entities._base import BaseEntity, CodeFileEntity, FileEntity, WebEntity
@@ -69,7 +69,9 @@ class TextualRepresentationBuilder:
         converter_groups, failed_entities = self._partition_by_converter(entities, sync_context)
 
         # Step 3: Convert each partition
-        additional_failures = await self._convert_partitions(converter_groups, sync_context)
+        additional_failures = await self._convert_partitions(
+            converter_groups, sync_context, runtime
+        )
         failed_entities.extend(additional_failures)
 
         # Step 4: Handle failures
@@ -314,12 +316,14 @@ class TextualRepresentationBuilder:
         self,
         converter_groups: Dict[Any, List[Tuple[BaseEntity, str]]],
         sync_context: "SyncContext",
+        runtime: "SyncRuntime",
     ) -> List[BaseEntity]:
         """Execute batch conversion for each converter group.
 
         Args:
             converter_groups: Dict mapping converter to (entity, key) tuples
             sync_context: Sync context for logging
+            runtime: Sync runtime, told that a conversion is under way
 
         Returns:
             List of entities that failed conversion
@@ -331,7 +335,13 @@ class TextualRepresentationBuilder:
 
             for i in range(0, len(entity_key_pairs), batch_size):
                 sub_batch = entity_key_pairs[i : i + batch_size]
-                failures = await self._convert_sub_batch(converter, sub_batch, sync_context)
+                runtime.batches_converting += 1
+                try:
+                    failures = await self._convert_sub_batch(
+                        converter, sub_batch, sync_context, runtime
+                    )
+                finally:
+                    runtime.batches_converting -= 1
                 failed_entities.extend(failures)
 
         return failed_entities
@@ -341,6 +351,7 @@ class TextualRepresentationBuilder:
         converter: Any,
         sub_batch: List[Tuple[BaseEntity, str]],
         sync_context: "SyncContext",
+        runtime: Optional["SyncRuntime"] = None,
     ) -> List[BaseEntity]:
         """Convert a sub-batch of entities using the given converter.
 
@@ -348,6 +359,7 @@ class TextualRepresentationBuilder:
             converter: Converter module to use
             sub_batch: List of (entity, key) tuples
             sync_context: Sync context for logging
+            runtime: Sync runtime, told which entities are to be read again
 
         Returns:
             List of entities that failed conversion
@@ -362,12 +374,15 @@ class TextualRepresentationBuilder:
             # Append content to each entity
             for entity, key in sub_batch:
                 text_content = results.get(key)
+                if isinstance(text_content, ReadAgain) and runtime is not None:
+                    again = runtime.incomplete if text_content else runtime.unread
+                    again.add(entity.entity_id)
 
                 if not text_content:
                     sync_context.logger.warning(
                         f"Conversion returned no content for "
                         f"{entity.__class__.__name__}[{entity.entity_id}] "
-                        f"at {key} - entity will be skipped"
+                        "- entity will be skipped"
                     )
                     failed_entities.append(entity)
                     continue

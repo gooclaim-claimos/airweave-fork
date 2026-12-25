@@ -74,14 +74,25 @@ joined by the same mark as here (`domains/ocr/pages.py`), so a passage keeps its
 
 - **Who:** the machine token of `document-library` from gooclaim-auth, the tenant in
   `X-Tenant-ID`. The file's name is not sent.
-- **A document that cannot be read** (not a PDF, locked, too long, stopped by a person) is
-  skipped like any other. A person stops one by cancelling it there; remove the file too, or the
-  next sync sends it again.
-- **The service away** for 10 minutes, or refusing us, fails the sync: skipping would leave
-  documents out and call the sync a success. One document may take 2 hours.
-- **The same file again** is not read twice while its answer is kept (72 hours), so a sync that is
-  run again goes on where it stood.
-- **Some pages unread:** the rest is taken, and an error line names the document's id and how many.
+- **Over 50 MiB or 2000 pages, or no PDF:** read here, as before.
+- **A document that cannot be read** (locked, damaged, or stopped by a person there) is skipped,
+  until its file changes.
+- **A document that could not be read now** is skipped with an error line, and the next sync reads it
+  again, though its file has not changed. An earlier version stays in the library meanwhile.
+- **Pages missing:** the rest is used at once, and the next sync asks again. The service then
+  reads only the missing pages while it still has the others (72 hours).
+- **The service away** for 10 minutes, or refusing us, fails the sync: ending as a success would
+  leave documents out unseen. A sync that is run again goes on where it stood: the same file is not
+  read twice while its answer is kept.
+- **A long read** does not end a sync as stuck: while documents are read the sync says so every
+  four minutes. One document may take a day.
+- An upload library syncs when it is committed, not on a clock: what was left for the next sync
+  waits for that.
+
+What this changed in the sync itself, for every file type: a changed document's earlier version is
+deleted when the new one is ready, no longer before it is read
+(`sync_pipeline/entity/handlers/destination.py`).
+
 - Word, PowerPoint, Excel, web pages and images are still read here.
 
 ## gooclaim-audit — webhooks

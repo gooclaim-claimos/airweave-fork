@@ -39,6 +39,9 @@ from airweave.domains.usage.protocols import UsageLedgerProtocol, UsageLimitChec
 from airweave.domains.usage.types import ActionType
 from airweave.platform.utils.error_utils import get_error_message
 
+#: Gooclaim (T561): well under the stall detector's 15 minutes.
+_ALIVE_EVERY_SECONDS = 240.0
+
 
 class SyncOrchestrator:
     """Orchestrates data synchronization from sources to destinations.
@@ -115,7 +118,11 @@ class SyncOrchestrator:
             # Phase 2: Process entities
             phase_start = time.time()
             self.sync_context.logger.info("🚀 PHASE 2: Processing entities from source...")
-            await self._process_entities()
+            alive = asyncio.create_task(self._say_it_is_alive())
+            try:
+                await self._process_entities()
+            finally:
+                alive.cancel()
             self.sync_context.logger.info(f"✅ PHASE 2 complete ({time.time() - phase_start:.2f}s)")
 
             # Phase 2.5: Process access control memberships (if source supports it)
@@ -191,6 +198,21 @@ class SyncOrchestrator:
                     f"Temp file cleanup failed (non-fatal in finally block): {cleanup_error}",
                     exc_info=True,
                 )
+
+    async def _say_it_is_alive(self) -> None:
+        """Gooclaim (T561): tell the stall detector that documents are being read.
+
+        It ends a sync whose last batch is 15 minutes old, and one long document may be read
+        for longer. Only while a conversion is under way: a sync stuck anywhere else is still
+        found.
+        """
+        while True:
+            await asyncio.sleep(_ALIVE_EVERY_SECONDS)
+            if self.runtime.batches_converting > 0:
+                try:
+                    await self._publish_acl_heartbeat()
+                except Exception as e:
+                    self.sync_context.logger.warning(f"Sign of life not sent: {type(e).__name__}")
 
     async def _start_sync(self) -> None:
         """Initialize sync job and start all components."""

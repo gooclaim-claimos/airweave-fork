@@ -5,7 +5,7 @@ with retry logic and soft-fail support.
 """
 
 import asyncio
-from typing import TYPE_CHECKING, Awaitable, Callable, List
+from typing import TYPE_CHECKING, Awaitable, Callable, List, Sequence
 
 import httpcore
 import httpx
@@ -76,16 +76,11 @@ class DestinationHandler(EntityActionHandler):
             sync_context.logger.debug(f"[{self.name}] No mutations, skipping")
             return
 
-        if batch.updates:
-            await self._do_delete_by_ids(
-                [a.entity_id for a in batch.updates],
-                "update_delete",
-                sync_context,
-            )
-
         entities = batch.get_entities_to_process()
         if entities:
-            await self._do_process_and_insert(entities, sync_context, runtime)
+            await self._do_process_and_insert(
+                entities, sync_context, runtime, replaces=[a.entity_id for a in batch.updates]
+            )
 
         if batch.deletes:
             await self.handle_deletes(batch.deletes, sync_context)
@@ -109,14 +104,13 @@ class DestinationHandler(EntityActionHandler):
         sync_context: "SyncContext",
         runtime: "SyncRuntime",
     ) -> None:
-        """Handle updates - delete old, then insert new."""
+        """Handle updates - process new, delete old, then insert new."""
         if not actions:
             return
         entity_ids = [a.entity_id for a in actions]
         entities = [a.entity for a in actions]
         sync_context.logger.debug(f"[{self.name}] Updating {len(entities)} entities")
-        await self._do_delete_by_ids(entity_ids, "update_delete", sync_context)
-        await self._do_process_and_insert(entities, sync_context, runtime)
+        await self._do_process_and_insert(entities, sync_context, runtime, replaces=entity_ids)
 
     async def handle_deletes(
         self,
@@ -150,8 +144,14 @@ class DestinationHandler(EntityActionHandler):
         entities: List["BaseEntity"],
         sync_context: "SyncContext",
         runtime: "SyncRuntime",
+        replaces: Sequence[str] = (),
     ) -> None:
-        """Process entities through ChunkEmbedProcessor and insert into destinations."""
+        """Process entities through ChunkEmbedProcessor and insert into destinations.
+
+        ``replaces``: ids whose earlier version goes. Gooclaim (T561): it goes when the new
+        one is ready, right before it is written. Upstream deleted it first: a document was
+        out of the library for as long as it was read, and for good when that failed.
+        """
         copies = [e.model_copy(deep=True) for e in entities]
         proc_start = asyncio.get_running_loop().time()
         processed = await self._processor.process(copies, sync_context, runtime)
@@ -161,6 +161,12 @@ class DestinationHandler(EntityActionHandler):
                 f"[{self.name}] ChunkEmbedProcessor slow: "
                 f"{proc_elapsed:.1f}s for {len(entities)} entities"
             )
+
+        self._have_read_again(entities, runtime)
+
+        old = [entity_id for entity_id in replaces if entity_id not in runtime.unread]
+        if old:
+            await self._do_delete_by_ids(old, "update_delete", sync_context)
 
         if not processed:
             sync_context.logger.debug(f"[{self.name}] No entities after processing")
@@ -173,6 +179,19 @@ class DestinationHandler(EntityActionHandler):
                 destination=dest,
                 sync_context=sync_context,
             )
+
+    @staticmethod
+    def _have_read_again(entities: List["BaseEntity"], runtime: "SyncRuntime") -> None:
+        """Gooclaim (T561): what was not read, or not whole, is read again by the next sync.
+
+        The metadata handler saves each entity's hash after this, and a file whose hash is the
+        same is "unchanged" for ever. So these get one that no file has. They are saved all the
+        same: a document the database does not know is never deleted when its file is.
+        """
+        for entity in entities:
+            if entity.entity_id in runtime.unread or entity.entity_id in runtime.incomplete:
+                meta = entity.data_sources_system_metadata
+                meta.hash = f"read-again:{meta.hash}"
 
     async def _do_delete_by_ids(
         self,

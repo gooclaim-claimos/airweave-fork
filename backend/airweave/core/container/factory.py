@@ -74,6 +74,7 @@ from airweave.domains.collections.vector_db_deployment_metadata_repository impor
     VectorDbDeploymentMetadataRepository,
 )
 from airweave.domains.connections.repository import ConnectionRepository
+from airweave.domains.converters.pdf import PdfConverter
 from airweave.domains.converters.pdf_at_reader import PdfAtReaderConverter
 from airweave.domains.converters.registry import ConverterRegistry
 from airweave.domains.credentials.repository import IntegrationCredentialRepository
@@ -363,7 +364,7 @@ def create_container(settings: Settings) -> Container:
     acl_membership_repo = AccessControlMembershipRepository()
     access_broker = AccessBroker(acl_repo=acl_membership_repo)
     converter_registry = ConverterRegistry(
-        ocr_provider=ocr_provider, pdf_converter=_create_pdf_converter(settings)
+        ocr_provider=ocr_provider, pdf_converter=_create_pdf_converter(settings, ocr_provider)
     )
     chunk_embed_processor = ChunkEmbedProcessor(
         converter_registry=converter_registry,
@@ -755,7 +756,9 @@ def _create_circuit_breaker() -> CircuitBreaker:
     return InMemoryCircuitBreaker(cooldown_seconds=120)
 
 
-def _create_pdf_converter(settings: Settings) -> Optional[PdfAtReaderConverter]:
+def _create_pdf_converter(
+    settings: Settings, ocr_provider: Optional[OcrProvider]
+) -> Optional[PdfAtReaderConverter]:
     """Gooclaim (T561): PDFs at the reading service, or None to read them here."""
     if not settings.DOCUMENT_READING_URL:
         return None
@@ -763,7 +766,8 @@ def _create_pdf_converter(settings: Settings) -> Optional[PdfAtReaderConverter]:
         raise ValueError("DOCUMENT_READING_URL needs AUTH_SERVICE_URL and SERVICE_ACCOUNT_SECRET")
     http = httpx.AsyncClient()
     token = MachineToken(http, settings.AUTH_SERVICE_URL, settings.SERVICE_ACCOUNT_SECRET)
-    return PdfAtReaderConverter(DocumentReader(http, settings.DOCUMENT_READING_URL, token))
+    reader = DocumentReader(http, settings.DOCUMENT_READING_URL, token)
+    return PdfAtReaderConverter(reader, upstream=PdfConverter(ocr_provider=ocr_provider))
 
 
 def _create_ocr_provider(

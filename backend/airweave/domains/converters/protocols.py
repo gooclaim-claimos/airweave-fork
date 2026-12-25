@@ -7,6 +7,14 @@ from typing import Optional, Protocol
 from airweave.domains.converters._base import BaseTextConverter
 
 
+class ReadAgain(str):
+    """Gooclaim: a converter's text that is not final, for a reason that may pass.
+
+    It is used as it is, and the next sync converts the file again though it has not changed.
+    Empty: nothing could be read now, and an earlier version of the document stays.
+    """
+
+
 class ConverterRegistryProtocol(Protocol):
     """Registry that maps file extensions to converter instances."""
 
