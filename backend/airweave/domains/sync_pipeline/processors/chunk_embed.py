@@ -137,16 +137,16 @@ class ChunkEmbedProcessor:
         entities: List[BaseEntity],
         sync_context: "SyncContext",
     ) -> List[BaseEntity]:
-        """Chunk text with SemanticChunker."""
-        from airweave.platform.chunkers.semantic import SemanticChunker  # noqa: PLC0415
+        """Chunk text with DocumentChunker: tables between their rows, the rest semantically."""
+        from airweave.platform.chunkers.document import DocumentChunker  # noqa: PLC0415
 
-        chunker = SemanticChunker()
+        chunker = DocumentChunker()
         texts = [e.textual_representation for e in entities]
 
         try:
             chunk_lists = await chunker.chunk_batch(texts)
         except Exception as e:
-            raise SyncFailureError(f"[ChunkEmbedProcessor] SemanticChunker failed: {e}")
+            raise SyncFailureError(f"[ChunkEmbedProcessor] DocumentChunker failed: {e}")
 
         return self._multiply_entities(entities, chunk_lists, sync_context)
 

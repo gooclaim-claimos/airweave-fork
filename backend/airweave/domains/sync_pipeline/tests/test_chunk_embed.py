@@ -11,7 +11,7 @@ from airweave.domains.sync_pipeline.processors.chunk_embed import ChunkEmbedProc
 _TEXT_BUILDER_CLS = (
     "airweave.domains.sync_pipeline.processors.chunk_embed.TextualRepresentationBuilder"
 )
-_SEMANTIC_CHUNKER = "airweave.platform.chunkers.semantic.SemanticChunker"
+_CHUNKER = "airweave.platform.chunkers.document.DocumentChunker"
 
 
 @pytest.fixture
@@ -68,25 +68,24 @@ def mock_entity():
 
 
 class TestChunkEmbedProcessor:
-
     @pytest.mark.asyncio
     async def test_process_empty_list(self, processor, mock_sync_context, mock_runtime):
         result = await processor.process([], mock_sync_context, mock_runtime)
         assert result == []
 
     @pytest.mark.asyncio
-    async def test_chunk_textual_entities_uses_semantic_chunker(
+    async def test_chunk_textual_entities_uses_document_chunker(
         self, processor, mock_sync_context, mock_runtime, mock_entity
     ):
         with (
             patch.object(
                 processor._text_builder, "build_for_batch", new_callable=AsyncMock
             ) as mock_build,
-            patch(_SEMANTIC_CHUNKER) as MockSemanticChunker,
+            patch(_CHUNKER) as MockChunker,
             patch.object(processor, "_embed_entities", new_callable=AsyncMock),
         ):
             mock_build.return_value = [mock_entity]
-            mock_chunker = MockSemanticChunker.return_value
+            mock_chunker = MockChunker.return_value
             mock_chunker.chunk_batch = AsyncMock(
                 return_value=[[{"text": "Chunk 1"}, {"text": "Chunk 2"}]]
             )
@@ -292,14 +291,10 @@ class TestChunkEmbedProcessor:
         mock_entity.entity_id = "test-123"
         mock_entity.data_sources_system_metadata = MagicMock()
 
-        mock_dense_embedder.embed_many = AsyncMock(
-            side_effect=RuntimeError("API error")
-        )
+        mock_dense_embedder.embed_many = AsyncMock(side_effect=RuntimeError("API error"))
 
         with pytest.raises(RuntimeError, match="API error"):
-            await processor._embed_entities(
-                [mock_entity], mock_sync_context
-            )
+            await processor._embed_entities([mock_entity], mock_sync_context)
 
         mock_sync_context.logger.error.assert_called_once()
         log_args = mock_sync_context.logger.error.call_args[0]
@@ -330,16 +325,14 @@ class TestChunkEmbedProcessor:
         dense_result.vector = [0.1] * 3072
         dense_result_2 = MagicMock()
         dense_result_2.vector = [0.2] * 3072
-        mock_dense_embedder.embed_many = AsyncMock(
-            return_value=[dense_result, dense_result_2]
-        )
+        mock_dense_embedder.embed_many = AsyncMock(return_value=[dense_result, dense_result_2])
         mock_sparse_embedder.embed_many = AsyncMock(return_value=[MagicMock(), MagicMock()])
 
         with (
             patch.object(
                 processor._text_builder, "build_for_batch", new_callable=AsyncMock
             ) as mock_build,
-            patch(_SEMANTIC_CHUNKER) as MockChunker,
+            patch(_CHUNKER) as MockChunker,
         ):
             mock_build.return_value = [mock_entity]
 
@@ -382,7 +375,7 @@ class TestChunkEmbedProcessor:
             patch.object(
                 processor._text_builder, "build_for_batch", new_callable=AsyncMock
             ) as mock_build,
-            patch(_SEMANTIC_CHUNKER) as MockChunker,
+            patch(_CHUNKER) as MockChunker,
         ):
             mock_build.return_value = [mock_entity]
 
@@ -436,7 +429,7 @@ class TestChunkEmbedProcessor:
             patch.object(
                 processor._text_builder, "build_for_batch", new_callable=AsyncMock
             ) as mock_build,
-            patch(_SEMANTIC_CHUNKER) as MockChunker,
+            patch(_CHUNKER) as MockChunker,
         ):
             mock_build.return_value = [mock_entity]
 
@@ -519,9 +512,7 @@ class TestDenseEmbedFallback:
     ):
         """Non-EmbedderProviderError exceptions should NOT trigger fallback."""
         e1 = _make_entity("test-1")
-        mock_dense_embedder.embed_many = AsyncMock(
-            side_effect=RuntimeError("unexpected")
-        )
+        mock_dense_embedder.embed_many = AsyncMock(side_effect=RuntimeError("unexpected"))
 
         with pytest.raises(RuntimeError, match="unexpected"):
             await processor._embed_entities([e1], mock_sync_context)
@@ -563,9 +554,7 @@ class TestDenseEmbedFallback:
 
         # Check that warning logs mention the bad entity ID
         warning_calls = mock_sync_context.logger.warning.call_args_list
-        all_warning_text = " ".join(
-            " ".join(str(a) for a in call.args) for call in warning_calls
-        )
+        all_warning_text = " ".join(" ".join(str(a) for a in call.args) for call in warning_calls)
         assert "bad-1" in all_warning_text
         assert "Skipping entity" in all_warning_text
 
@@ -577,12 +566,8 @@ class TestDenseEmbedFallback:
         e1 = _make_entity("ok-1")
         e2 = _make_entity("ok-2")
 
-        mock_dense_embedder.embed_many = AsyncMock(
-            return_value=[_dense_result(), _dense_result()]
-        )
-        mock_sparse_embedder.embed_many = AsyncMock(
-            return_value=[MagicMock(), MagicMock()]
-        )
+        mock_dense_embedder.embed_many = AsyncMock(return_value=[_dense_result(), _dense_result()])
+        mock_sparse_embedder.embed_many = AsyncMock(return_value=[MagicMock(), MagicMock()])
 
         result = await processor._embed_entities([e1, e2], mock_sync_context)
 

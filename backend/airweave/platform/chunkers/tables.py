@@ -1,0 +1,366 @@
+"""Gooclaim (T560): a table is cut between its rows, and every piece says what its columns are.
+
+The semantic chunker sees a table as text and cuts it at a size: a hospital's tariff left "OXYGEN
+PER HOUR | 500 | 600 | 600 | 700" in a piece that no longer said which room is which, and the AI
+had to guess (a whole answer for 6 of 17 questions about tables; `scripts/eval_library.py`).
+
+What the field does, and so do we (Docling's `repeat_table_header`, Unstructured's
+`repeat_table_headers`, Microsoft's advice for tables over pages):
+
+- a table that fits stays whole;
+- a longer one is cut between rows; its title, its column names and the group a row stands under
+  are on every piece;
+- a table that goes on over a page without its names gets those of the page before.
+
+🔴 A wrong name is worse than none: the AI would answer with confidence. Names, title and group are
+taken from another page only when nothing but page numbers and running heads stands between, and the
+first line has the form of the row under it. Else the table keeps what the document gives it.
+
+Known by its FORM, a Markdown table, in every kind of document: no list of documents and no setting.
+Chonkie's `TableChunker` is not used: it takes the first line for the names. In ours that is often a
+title ("In-Patient Tariff") or half of them (a rate list's "Rates" over "Non-NABH | NABH").
+Not seen: a table written as HTML (Azure's Layout model gives one; it is switched off), or without
+its outer bars. Such a table goes to the semantic chunker, as all did.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+
+#: The longest piece of a table, in characters, with all it repeats. A call shows its AI 2,500 of a
+#: piece (gooclaim-engine, `voice_knowledge.py`); the semantic chunker's pieces are about as long.
+PIECE = 2_000
+#: Text beside a table up to this long is the table's own: the title over it, the note under it.
+BESIDE = 400
+#: A title is repeated on every piece; a paragraph is not.
+TITLE = 160
+#: Column names over more lines than this are no names.
+NAME_ROWS = 3
+
+_CELLS = re.compile(r"(?<!\\)\|")
+_DASHES = re.compile(r":?-+:?")
+_NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
+_YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
+_PAGE_NUMBER = re.compile(r"\W*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\W*$", re.IGNORECASE)
+_NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of the document and where it stands in it."""
+
+    text: str
+    start: int
+    end: int
+
+    @property
+    def is_row(self) -> bool:
+        """Between two bars."""
+        text = self.text.strip()
+        return len(text) > 1 and text[0] == text[-1] == "|"
+
+    @property
+    def cells(self) -> list[str]:
+        """What stands in each column."""
+        return [cell.strip() for cell in _CELLS.split(self.text.strip())[1:-1]]
+
+    @property
+    def is_rule(self) -> bool:
+        """The line of dashes under the names."""
+        return self.is_row and all(_DASHES.fullmatch(cell) for cell in self.cells)
+
+    @property
+    def form(self) -> list[tuple[bool, bool]]:
+        """For each column: a number? words? "3 lakh" over "4500" is a name, not one more row."""
+        return [
+            (
+                bool(_NUMBER.match(cell)) and not _YEAR.match(cell),
+                any(char.isalpha() for char in cell),
+            )
+            for cell in self.cells
+        ]
+
+    @property
+    def has_number(self) -> bool:
+        """Whether a column holds a number. "Rate 2025" and a bare year are names."""
+        return any(number for number, _ in self.form)
+
+    @property
+    def is_group(self) -> bool:
+        """A row that names those under it: one cell filled, and written as a heading.
+
+        "ICU CHARGES", "**Others**", "Visits:". "Ambulance" alone may be a service with no price:
+        it stays a row, and nothing is put under it.
+        """
+        filled = [cell for cell in self.cells if cell]
+        if len(filled) != 1 or len(self.cells) < 2:
+            return False
+        (cell,) = filled
+        return cell.isupper() or cell.startswith("**") or cell.endswith(":")
+
+
+@dataclass(frozen=True)
+class Table:
+    """The names of the columns as the document writes them, and the rows."""
+
+    names: tuple[Line, ...]
+    rows: tuple[Line, ...]
+    start: int
+    end: int
+
+    @property
+    def columns(self) -> int:
+        """How many columns it has."""
+        return len(self.names[0].cells)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """What is kept of ``text[start:end]``. ``is_table``: cut here; the rest is another's to cut."""
+
+    text: str
+    start: int
+    end: int
+    is_table: bool
+
+
+@dataclass
+class _Open:
+    """A piece being filled."""
+
+    head: str
+    rows: list[Line] = field(default_factory=list)
+
+    def length(self, more: Sequence[Line] = ()) -> int:
+        return len(self.head) + sum(len(row.text) + 1 for row in (*self.rows, *more))
+
+
+def cut(text: str) -> list[Piece]:
+    """The document in order: its tables cut as tables, and the text between them left whole."""
+    pieces: list[Piece] = []
+    at = 0
+    before: Table | None = None
+    title, group = "", None
+    found = list(_tables(text))
+    running = _running(text) if len(found) > 1 else frozenset()
+    for number, table in enumerate(found):
+        if before is not None and _goes_on(before, table, text[before.end : table.start], running):
+            table = _named(table, before)
+        else:
+            title, group = "", None
+        # What stands on an earlier page is not this table's: its page would be told wrongly.
+        page = text.rfind("\f", at, table.start) + 1
+        lead_at = max(page, at)
+        if at < lead_at:
+            pieces.append(Piece(text[at:lead_at], at, lead_at, is_table=False))
+        lead = text[lead_at : table.start]
+        title = _title(lead, running) or title
+        following = found[number + 1].start if number + 1 < len(found) else None
+        end = _note_end(text, table.end, following)
+        written = _pieces(table, lead.strip(), title, text[table.end : end].strip(), group)
+        if lead.strip() and lead.strip() not in written[0].text:
+            pieces.append(Piece(lead, lead_at, table.start, is_table=False))
+        pieces += written
+        group = next((row for row in reversed(table.rows) if row.is_group), group)
+        at, before = end, table
+    pieces.append(Piece(text[at:], at, len(text), is_table=False))
+    return [piece for piece in pieces if piece.is_table or _says_something(piece.text)]
+
+
+def _says_something(text: str) -> bool:
+    """More than blank space and page numbers."""
+    return any(line.strip() and not _PAGE_NUMBER.match(line) for line in text.splitlines())
+
+
+def _lines(text: str) -> Iterator[Line]:
+    at = 0
+    for raw in text.split("\n"):
+        yield Line(raw.rstrip("\r"), at, at + len(raw))
+        at += len(raw) + 1
+
+
+def _tables(text: str) -> Iterator[Table]:
+    """Every Markdown table: a row, a rule under it of as many columns, and the rows that follow."""
+    lines = list(_lines(text))
+    at, fenced = 0, False
+    while at < len(lines):
+        if lines[at].text.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        if fenced or not _starts(lines, at):
+            at += 1
+            continue
+        end = at + 2
+        while end < len(lines) and lines[end].is_row and not (_starts(lines, end, sure=True)):
+            end += 1
+        names = 2 + _more_names(lines[at], lines[at + 2 : end])
+        yield Table(
+            tuple(lines[at : at + names]),
+            tuple(lines[at + names : end]),
+            lines[at].start,
+            lines[end - 1].end,
+        )
+        at = end
+
+
+def _starts(lines: Sequence[Line], at: int, *, sure: bool = False) -> bool:
+    """Whether a table starts here. ``sure``: inside another, where "| - | - |" may be a row."""
+    if at + 1 >= len(lines) or not lines[at].is_row:
+        return False
+    first, second = lines[at], lines[at + 1]
+    if not second.is_rule or first.is_rule or len(first.cells) != len(second.cells):
+        return False
+    return not sure or all("---" in cell for cell in second.cells)
+
+
+def _more_names(first: Line, rows: Sequence[Line]) -> int:
+    """How many rows under the rule still name columns the first line left without a name.
+
+    Two forms are known: a title in the first line and the names in the next, and names in two
+    lines ("Rates" over "Non-NABH | NABH"), where the second leaves its first cell empty. The corner
+    of a table may be empty: it needs no name.
+    """
+    named = [bool(cell) for cell in first.cells]
+    is_title = sum(named) == 1 and len(named) > 2
+    taken = 0
+    while not all(named[1:]) and taken < min(NAME_ROWS, len(rows) - 1):
+        row = rows[taken]
+        cells = [*row.cells, *([""] * len(named))][: len(named)]
+        fills = any(cell and not name for cell, name in zip(cells[1:], named[1:], strict=True))
+        if row.has_number or row.is_group or not fills or not (is_title or not cells[0]):
+            break
+        named = [name or bool(cell) for cell, name in zip(cells, named, strict=True)]
+        taken += 1
+    return taken
+
+
+def _running(text: str) -> frozenset[str]:
+    """Lines that stand on several pages: a running head or foot, no title of anything."""
+    on = Counter(
+        line for page in text.split("\f") for line in {raw.strip() for raw in page.splitlines()}
+    )
+    return frozenset(line for line, pages in on.items() if line and pages > 1 and line[0] != "|")
+
+
+def _goes_on(before: Table, table: Table, between: str, running: frozenset[str]) -> bool:
+    """Whether this is the table of the page before: the same names again, or a row for a start."""
+    if between.count("\f") != 1 or table.columns != before.columns:
+        return False
+    if any(
+        line.strip() and line.strip() not in running and not _PAGE_NUMBER.match(line)
+        for line in between.splitlines()
+    ):
+        return False
+    if [line.cells for line in table.names] == [line.cells for line in before.names]:
+        return True
+    first = table.names[0]
+    return (
+        first.has_number and bool(before.rows) and first.form == (table.rows or before.rows)[0].form
+    )
+
+
+def _named(table: Table, before: Table) -> Table:
+    """With the names of the page before; a first line that is a row goes back to the rows."""
+    if [line.cells for line in table.names] == [line.cells for line in before.names]:
+        return table
+    rows = tuple(line for line in table.names if not line.is_rule) + table.rows
+    return Table(before.names, rows, table.start, table.end)
+
+
+def _note_end(text: str, start: int, following: int | None) -> int:
+    """Where the note under a table ends: a short text, to the end of its page or of the document.
+
+    With another table under it on the same page, the text is that one's title.
+    """
+    end = len(text) if following is None else following
+    page = text.find("\f", start, end)
+    if page < 0 and following is not None:
+        return start
+    end = end if page < 0 else page
+    return end if 0 < len(text[start:end].strip()) <= BESIDE else start
+
+
+def _title(lead: str, running: frozenset[str]) -> str:
+    """The last block over the table, when it is short enough to be its title."""
+    block: list[str] = []
+    for line in reversed(lead.splitlines()):
+        said = line.strip()
+        if said and said not in running and not _PAGE_NUMBER.match(said):
+            block.append(said)
+        elif block:
+            break
+    title = "\n".join(reversed(block))
+    return "" if len(title) > TITLE or title in _NOT_A_TITLE else title
+
+
+def _groups(rows: Sequence[Line]) -> list[list[Line]]:
+    groups: list[list[Line]] = [[]]
+    for row in rows:
+        if row.is_group and groups[-1]:
+            groups.append([])
+        groups[-1].append(row)
+    return groups
+
+
+def _short(row: Line, room: int) -> list[Line]:
+    """A row longer than a piece in parts, between words where it can be."""
+    parts, text = [], row.text
+    while len(text) > room:
+        at = text.rfind(" ", 1, room)
+        at = at if at > 0 else room
+        parts.append(text[:at])
+        text = text[at:]
+    return [Line(part, row.start, row.end) for part in (*parts, text)]
+
+
+def _pieces(table: Table, lead: str, title: str, note: str, group: Line | None) -> list[Piece]:
+    """The table in pieces; ``lead`` stands over the first one if it is short enough."""
+    names = "\n".join(line.text for line in table.names) + "\n"
+    over = f"{title}\n\n{names}" if title else names
+    rows = table.rows
+    if len(over) > PIECE // 2:  # names longer than the rows they name are not repeated
+        over, rows = "", (*table.names, *table.rows)
+    room = PIECE - (len(note) + 2 if note else 0)
+
+    def opened(under: Line | None) -> _Open:
+        return _Open(over + (f"{under.text}\n" if under and over else ""))
+
+    done = [_under(lead, title, opened(group), room - len(rows[0].text if rows else "") - 1)]
+    for rows_of_one in _groups(rows):
+        under = None if not rows_of_one or rows_of_one[0].is_group else group
+        fits = opened(under).length(rows_of_one) <= room
+        if done[-1].length(rows_of_one) > room and done[-1].rows and fits:
+            # A group that fits a piece is not cut: its first rows often name the rest.
+            done.append(opened(under))
+        for row in rows_of_one:
+            if row.is_group:
+                group = row
+            for part in _short(row, room - opened(group).length() - 1):
+                if done[-1].rows and done[-1].length([part]) > room:
+                    done.append(opened(None if row.is_group else group))
+                done[-1].rows.append(part)
+    written = [_written(piece, table) for piece in done]
+    if note:
+        last = written[-1]
+        written[-1] = Piece(f"{last.text}\n\n{note}", last.start, last.end, is_table=True)
+    return written
+
+
+def _under(lead: str, title: str, first: _Open, room: int) -> _Open:
+    """The first piece with the short text over the table, which takes the title's place."""
+    above = lead if title in lead else f"{lead}\n\n{title}"
+    if not lead or len(lead) > BESIDE or first.length() + len(above) + 2 > room:
+        return first
+    names = first.head.removeprefix(f"{title}\n\n") if title else first.head
+    return _Open(f"{above}\n\n{names}")
+
+
+def _written(piece: _Open, table: Table) -> Piece:
+    return Piece(
+        piece.head + "\n".join(row.text for row in piece.rows),
+        piece.rows[0].start if piece.rows else table.start,
+        piece.rows[-1].end if piece.rows else table.end,
+        is_table=True,
+    )

@@ -61,7 +61,12 @@ Every API request sets the gateway tenant to the request's organization
 5. Conversion: PDFs and Office files go to OCR. With `LLM_GATEWAY_URL` set, one request
    per part to the gateway's `/v1/ocr` (task `knowledge.read`, document inline as a
    data URL). Page starts are recorded (`domains/ocr/pages.py`).
-6. Chunking, embedding through `OPENAI_BASE_URL`, write to Vespa with
+6. Cutting into pieces (`platform/chunkers/document.py`). A Markdown table, in any kind of document, is cut by `tables.py`: whole if
+   it fits 2,000 characters, else between its rows, with its title, its column names and the group a row stands under on every piece;
+   one that goes on over a page without its names
+   gets those of the page before, only when nothing but a page number or running head stands between. A wrong name is worse than none. The text between tables goes to the semantic chunker
+   (about 512 tokens a piece). A table written as HTML is not seen.
+7. Embedding through `OPENAI_BASE_URL`, write to Vespa with
    `data_sources_system_metadata_page_start` / `_page_end`.
 
 Other connectors (including Gooclaim's `s3`) follow the same pipeline from step 3.
