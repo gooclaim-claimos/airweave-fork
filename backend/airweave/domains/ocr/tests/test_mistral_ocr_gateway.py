@@ -78,7 +78,7 @@ async def test_a_pdf_is_read_through_the_gateway_inline_and_billed_to_its_tenant
     assert request.headers["authorization"] == "Bearer sk-gateway"
     assert request.headers["x-litellm-customer-id"] == TENANT
     body = json.loads(request.content)
-    assert body["model"] == "mistral-ocr-latest"
+    assert body["model"] == "knowledge.read"
     expected = "data:application/pdf;base64," + base64.b64encode(b"%PDF-1.4 fake").decode()
     assert body["document"] == {"type": "document_url", "document_url": expected}
 

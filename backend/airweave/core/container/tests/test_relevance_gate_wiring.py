@@ -44,6 +44,7 @@ def _services(monkeypatch: pytest.MonkeyPatch, *, gateway: bool) -> dict:
 def test_classic_search_gets_the_gate_when_the_gateway_is_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("RELEVANCE_GATEWAY_MODEL", raising=False)
     services = _services(monkeypatch, gateway=True)
     gate = services["classic_search"]._reranker
     assert isinstance(gate, GatewayRelevanceGate)

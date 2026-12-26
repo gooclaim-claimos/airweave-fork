@@ -26,7 +26,7 @@ backend/airweave/            FastAPI app (Python 3.13, Poetry)
   api/deps.py                reads trusted X-Gck-* headers; sets the gateway tenant per request
   api/v1/endpoints/          routes at the root, no /api/v1 prefix; uploads.py is Gooclaim's
   core/gateway_tenant.py     x-litellm-customer-id + "documents" label on every gateway call
-  adapters/reranker/relevance_gate.py   classic-search relevance gate (gateway `fast`)
+  adapters/reranker/relevance_gate.py   classic-search relevance gate (task `knowledge.answer`)
   adapters/llm/anthropic.py  search LLM via ANTHROPIC_BASE_URL / ANTHROPIC_GATEWAY_MODEL
   domains/embedders/dense/openai.py     embeddings via OPENAI_BASE_URL
   domains/ocr/mistral/ocr_client.py     OCR via LLM_GATEWAY_URL /v1/ocr

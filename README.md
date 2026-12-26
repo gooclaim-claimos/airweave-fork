@@ -178,7 +178,8 @@ OPENAI_BASE_URL=<gateway OpenAI-compatible base URL>     # embeddings
 OPENAI_API_KEY=<gateway virtual key>
 ANTHROPIC_BASE_URL=<gateway base URL>                    # search LLM
 ANTHROPIC_API_KEY=<gateway virtual key>
-ANTHROPIC_GATEWAY_MODEL=smart
+ANTHROPIC_GATEWAY_MODEL=knowledge.answer                 # a task, never a model
+OCR_GATEWAY_MODEL=knowledge.read
 LLM_GATEWAY_URL=<gateway base URL>                       # OCR + relevance gate
 LLM_GATEWAY_API_KEY=<gateway virtual key>
 ```

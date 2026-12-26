@@ -56,7 +56,7 @@ Routes: [03-apis](03-apis.md). Code:
 |---|---|---|
 | Embeddings | OpenAI-compatible, via `OPENAI_BASE_URL` | the configured dense embedder's model |
 | Search LLM | Anthropic-compatible `/v1/messages`, via `ANTHROPIC_BASE_URL` | `ANTHROPIC_GATEWAY_MODEL` (task `knowledge.answer`) |
-| OCR | `POST {LLM_GATEWAY_URL}/v1/ocr`, document inline as a data URL | `mistral-ocr-latest` |
+| OCR | `POST {LLM_GATEWAY_URL}/v1/ocr`, document inline as a data URL | `OCR_GATEWAY_MODEL` (task `knowledge.read`) |
 | Relevance gate | OpenAI-compatible chat via `LLM_GATEWAY_URL` | task `knowledge.answer` |
 
 Every call carries `x-litellm-customer-id` (organization id = tenant id),

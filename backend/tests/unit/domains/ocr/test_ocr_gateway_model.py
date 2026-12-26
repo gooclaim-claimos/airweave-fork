@@ -1,7 +1,7 @@
 """Gooclaim (T542): through the gateway, OCR sends the TASK name from OCR_GATEWAY_MODEL.
 
 The gateway key maps the task (`knowledge.read`) to the real OCR model, set in the
-Console. Without the setting it sends the real model, as before.
+Console. Without the setting it sends that task: a model's own name is never asked for.
 """
 
 import types
@@ -32,10 +32,12 @@ async def _sent_model(monkeypatch: pytest.MonkeyPatch, task: str | None) -> str:
 
 
 @pytest.mark.asyncio
-async def test_the_gateway_is_sent_the_task_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert await _sent_model(monkeypatch, "knowledge.read") == "knowledge.read"
+async def test_the_gateway_is_sent_the_task_that_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await _sent_model(monkeypatch, "knowledge.other") == "knowledge.other"
 
 
 @pytest.mark.asyncio
-async def test_without_the_setting_the_real_model_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert await _sent_model(monkeypatch, None) == "mistral-ocr-latest"
+async def test_without_the_setting_it_is_the_task_never_a_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert await _sent_model(monkeypatch, None) == "knowledge.read"

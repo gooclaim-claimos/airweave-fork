@@ -125,9 +125,7 @@ async def test_structured_output_returns_parsed(anthropic_llm: AnthropicLLM) -> 
         input={"key": "value"},
         id="tc-1",
     )
-    anthropic_llm._client.messages.create = AsyncMock(
-        return_value=_mock_response([tool_block])
-    )
+    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response([tool_block]))
 
     result = await anthropic_llm.structured_output(
         prompt="test prompt",
@@ -143,9 +141,7 @@ async def test_structured_output_returns_parsed(anthropic_llm: AnthropicLLM) -> 
 async def test_structured_output_no_tool_block_raises(anthropic_llm: AnthropicLLM) -> None:
     """If no tool_use block is returned, raises LLMTransientError."""
     text_block = _make_block("text", text="hello")
-    anthropic_llm._client.messages.create = AsyncMock(
-        return_value=_mock_response([text_block])
-    )
+    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response([text_block]))
 
     with pytest.raises(LLMProviderExhaustedError, match="did not return a tool_use"):
         await anthropic_llm.structured_output(
@@ -169,9 +165,7 @@ async def test_chat_returns_tool_calls(anthropic_llm: AnthropicLLM) -> None:
         input={"query": "hello"},
         id="tc-1",
     )
-    anthropic_llm._client.messages.create = AsyncMock(
-        return_value=_mock_response([tool_block])
-    )
+    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response([tool_block]))
 
     result = await anthropic_llm.chat(
         messages=[{"role": "user", "content": "hi"}],
@@ -198,9 +192,7 @@ async def test_chat_returns_tool_calls(anthropic_llm: AnthropicLLM) -> None:
 @pytest.mark.asyncio
 async def test_chat_thinking_disabled(anthropic_llm: AnthropicLLM) -> None:
     """When thinking=False, kwargs include thinking: {type: disabled}."""
-    mock_create = AsyncMock(
-        return_value=_mock_response([_make_block("text", text="hi")])
-    )
+    mock_create = AsyncMock(return_value=_mock_response([_make_block("text", text="hi")]))
     anthropic_llm._client.messages.create = mock_create
 
     await anthropic_llm.chat(
@@ -218,9 +210,7 @@ async def test_chat_thinking_disabled(anthropic_llm: AnthropicLLM) -> None:
 @pytest.mark.asyncio
 async def test_chat_thinking_enabled(anthropic_llm: AnthropicLLM) -> None:
     """When thinking=True, kwargs include thinking: {type: adaptive} and effort."""
-    mock_create = AsyncMock(
-        return_value=_mock_response([_make_block("text", text="hi")])
-    )
+    mock_create = AsyncMock(return_value=_mock_response([_make_block("text", text="hi")]))
     anthropic_llm._client.messages.create = mock_create
 
     await anthropic_llm.chat(
@@ -347,9 +337,7 @@ def test_parse_response_blocks_text_and_tool_use():
     tool_block.name = "search"
     tool_block.input = {"query": "test"}
 
-    thinking_parts, text_parts, tool_calls, sig = _parse_response_blocks(
-        [text_block, tool_block]
-    )
+    thinking_parts, text_parts, tool_calls, sig = _parse_response_blocks([text_block, tool_block])
 
     assert thinking_parts == []
     assert text_parts == ["I'll search for that."]
@@ -373,9 +361,7 @@ def test_parse_response_blocks_thinking_and_tool_use():
     tool_block.name = "read"
     tool_block.input = {"entity_ids": ["e1"]}
 
-    thinking_parts, text_parts, tool_calls, sig = _parse_response_blocks(
-        [think_block, tool_block]
-    )
+    thinking_parts, text_parts, tool_calls, sig = _parse_response_blocks([think_block, tool_block])
 
     assert thinking_parts == ["Let me reason about this..."]
     assert text_parts == []
@@ -614,29 +600,38 @@ def _tenant():
 
 
 @pytest.mark.asyncio
-async def test_through_the_gateway_the_search_call_asks_for_the_alias_and_names_the_tenant(
+async def test_through_the_gateway_the_search_call_asks_for_the_task_and_names_the_tenant(
     monkeypatch, _tenant
 ) -> None:
-    llm, sent = _wire_llm(monkeypatch, base_url="http://gateway:4000", gateway_model="smart")
+    llm, sent = _wire_llm(
+        monkeypatch, base_url="http://gateway:4000", gateway_model="knowledge.other"
+    )
     result = await llm.structured_output(prompt="q", schema=_DummyOutput, system_prompt="s")
     assert result.key == "v"
-    assert sent[-1]["body"]["model"] == "smart"
+    assert sent[-1]["body"]["model"] == "knowledge.other"
     assert sent[-1]["headers"]["x-litellm-customer-id"] == _tenant
 
 
 @pytest.mark.asyncio
-async def test_the_agentic_chat_call_asks_for_the_alias_too(monkeypatch, _tenant) -> None:
-    llm, sent = _wire_llm(monkeypatch, base_url="http://gateway:4000", gateway_model="smart")
+async def test_the_agentic_chat_call_asks_for_the_task_too(monkeypatch, _tenant) -> None:
+    llm, sent = _wire_llm(
+        monkeypatch, base_url="http://gateway:4000", gateway_model="knowledge.other"
+    )
     await llm.chat(messages=[{"role": "user", "content": "q"}], tools=[], system_prompt="s")
-    assert sent[-1]["body"]["model"] == "smart"
+    assert sent[-1]["body"]["model"] == "knowledge.other"
     assert sent[-1]["headers"]["x-litellm-customer-id"] == _tenant
 
 
 @pytest.mark.asyncio
-async def test_without_a_gateway_model_the_spec_name_is_sent(monkeypatch, _tenant) -> None:
-    llm, sent = _wire_llm(monkeypatch, base_url="http://gateway:4000", gateway_model=None)
+@pytest.mark.parametrize(
+    ("base_url", "asked"), [("http://gateway:4000", "knowledge.answer"), (None, "test-model")]
+)
+async def test_with_no_name_given_the_gateway_gets_the_task_and_anthropic_the_model(
+    monkeypatch, _tenant, base_url: str | None, asked: str
+) -> None:
+    llm, sent = _wire_llm(monkeypatch, base_url=base_url, gateway_model=None)
     await llm.structured_output(prompt="q", schema=_DummyOutput, system_prompt="s")
-    assert sent[-1]["body"]["model"] == "test-model"
+    assert sent[-1]["body"]["model"] == asked
 
 
 @pytest.mark.asyncio

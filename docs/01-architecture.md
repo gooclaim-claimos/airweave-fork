@@ -59,7 +59,7 @@ Every API request sets the gateway tenant to the request's organization
 4. `GooclaimUploadSource` gives the pipeline a **temporary copy** of each file (the
    pipeline deletes `local_path` after a batch), so the original stays.
 5. Conversion: PDFs and Office files go to OCR. With `LLM_GATEWAY_URL` set, one request
-   per part to the gateway's `/v1/ocr` (model `mistral-ocr-latest`, document inline as a
+   per part to the gateway's `/v1/ocr` (task `knowledge.read`, document inline as a
    data URL). Page starts are recorded (`domains/ocr/pages.py`).
 6. Chunking, embedding through `OPENAI_BASE_URL`, write to Vespa with
    `data_sources_system_metadata_page_start` / `_page_end`.

@@ -43,6 +43,10 @@ RETRY_MULTIPLIER = 2
 # Concurrent OCR calls cap (can be higher than batch uploads since OCR is the bottleneck)
 DEFAULT_OCR_CONCURRENCY = 10
 
+#: What the gateway is asked for when OCR_GATEWAY_MODEL names nothing else:
+#: a task, never a model (T542).
+READ_TASK = "knowledge.read"
+
 # Gooclaim (T418): the gateway's OCR route takes the document inline as a data
 # URL, so its media type has to be stated. Exactly the formats the converter
 # hands over (models.SUPPORTED_EXTENSIONS) — no guessing.
@@ -85,7 +89,7 @@ class MistralOcrClient:
         self._gateway_key: Optional[str] = None
         # Gooclaim (T542): the name the GATEWAY is sent — the task `knowledge.read`
         # (OCR_GATEWAY_MODEL); the key maps it to the real OCR model, set in the Console.
-        self._gateway_model = "mistral-ocr-latest"
+        self._gateway_model = READ_TASK
 
     # ------------------------------------------------------------------
     # Lazy client initialisation
@@ -111,7 +115,7 @@ class MistralOcrClient:
                 raise SyncFailureError("LLM_GATEWAY_API_KEY required when LLM_GATEWAY_URL is set")
             self._gateway_url = gateway_url.rstrip("/")
             self._gateway_key = gateway_key
-            self._gateway_model = os.getenv("OCR_GATEWAY_MODEL") or "mistral-ocr-latest"
+            self._gateway_model = os.getenv("OCR_GATEWAY_MODEL") or READ_TASK
             self._client = httpx.AsyncClient(timeout=120.0, event_hooks=tenant_event_hooks())
             self._initialized = True
             logger.debug("Mistral OCR client initialized (through the LLM gateway)")

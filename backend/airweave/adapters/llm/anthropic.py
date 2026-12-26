@@ -36,6 +36,10 @@ from airweave.core.gateway_tenant import tenant_event_hooks
 
 T = TypeVar("T", bound=BaseModel)
 
+#: What the gateway is asked for when ANTHROPIC_GATEWAY_MODEL names nothing else:
+#: a task, never a model (T542).
+ANSWER_TASK = "knowledge.answer"
+
 
 class AnthropicLLM(BaseLLM):
     """Anthropic LLM provider using tool_use for structured output."""
@@ -86,7 +90,10 @@ class AnthropicLLM(BaseLLM):
         # `knowledge.read` (OCR_GATEWAY_MODEL). Embeddings keep the real model each collection
         # was indexed with (vectors from two models cannot be compared). The spec still decides
         # context window, output cap and thinking; only the `model` field on the wire changes.
-        self._api_model = os.getenv("ANTHROPIC_GATEWAY_MODEL") or model_spec.api_model_name
+        through_gateway = bool(os.getenv("ANTHROPIC_BASE_URL"))
+        self._api_model = os.getenv("ANTHROPIC_GATEWAY_MODEL") or (
+            ANSWER_TASK if through_gateway else model_spec.api_model_name
+        )
 
         self._effort = model_spec.thinking_config.effort  # e.g., "high"
 
