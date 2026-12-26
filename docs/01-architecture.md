@@ -73,7 +73,7 @@ Other connectors (including Gooclaim's `s3`) follow the same pipeline from step 
    query (`VespaVectorDB._build_collection_clause`), so ranking stays comparable.
 3. Browse-only entities are dropped from ranked results (`domains/search/executor.py`).
 4. With `LLM_GATEWAY_URL` and `LLM_GATEWAY_API_KEY` set, the relevance gate
-   (`adapters/reranker/relevance_gate.py`) asks the gateway alias `fast` to grade every
+   (`adapters/reranker/relevance_gate.py`) asks the gateway (task `knowledge.answer`) to grade every
    passage 0–3 with a strict per-passage schema and keeps grades 2 and 3. Zero kept is an
    empty result. A gate failure raises: the search fails rather than returning ungated
    results.

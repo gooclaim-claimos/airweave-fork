@@ -48,14 +48,14 @@ def test_classic_search_gets_the_gate_when_the_gateway_is_configured(
     gate = services["classic_search"]._reranker
     assert isinstance(gate, GatewayRelevanceGate)
     assert gate._url == "http://litellm.test:4000/v1/chat/completions"
-    assert gate._model == "fast"
+    assert gate._model == "knowledge.answer"
     assert services["agentic_search"]._reranker is None
 
 
-def test_the_gate_asks_by_the_name_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RELEVANCE_GATEWAY_MODEL", "knowledge.answer")
+def test_another_task_can_be_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RELEVANCE_GATEWAY_MODEL", "knowledge.grade")
     services = _services(monkeypatch, gateway=True)
-    assert services["classic_search"]._reranker._model == "knowledge.answer"
+    assert services["classic_search"]._reranker._model == "knowledge.grade"
 
 
 def test_without_a_gateway_classic_search_keeps_upstream_behaviour(

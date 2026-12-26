@@ -46,7 +46,7 @@ gateway key only.
 | Upload rejected with 413 | Body over `API_REQUEST_BODY_SIZE_LIMIT` | Default is 50 MiB; do not lower it below the UI cap |
 | Upload rejected with 415 | Extension not in the Native Upload set | See [03-apis](03-apis.md) |
 | Classic/agentic search 503 | No provider in `LLM_FALLBACK_CHAIN` has a key | Set `ANTHROPIC_API_KEY` (the gateway key) |
-| Classic search fails while instant search works | Relevance gate call failed (gateway down, alias `fast` missing) | Fix the gateway; the gate fails closed by design |
+| Classic search fails while instant search works | Relevance gate call failed (gateway down, or the key does not map `knowledge.answer`) | Fix the gateway; the gate fails closed by design |
 | OCR sync error "LLM_GATEWAY_API_KEY required" | `LLM_GATEWAY_URL` set without the key | Set both |
 | A cited passage's original returns 404 | Not a native upload, or the original is no longer in the bucket | Re-upload the document |
 | No syncs run, no errors | `temporal-worker` stopped | Start it; it restarts `unless-stopped` |

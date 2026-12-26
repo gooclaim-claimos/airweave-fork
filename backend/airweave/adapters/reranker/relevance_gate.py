@@ -31,7 +31,6 @@ Never logs the query or a passage: a member's question can carry PHI.
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
 import httpx
@@ -42,11 +41,10 @@ from airweave.core.gateway_tenant import tenant_event_hooks
 from airweave.core.logging import logger
 from airweave.core.protocols.reranker import RerankerProtocol
 
-#: The gateway alias it asks. Grading is a small judgement made on every
-#: search; the `smart` alias would cost roughly a hundred times more per call.
-RELEVANCE_MODEL = "fast"
-#: A gateway that serves no such alias is asked by a task's name (docs/05-configuration.md).
-RELEVANCE_MODEL_SETTING = "RELEVANCE_GATEWAY_MODEL"
+#: The task it asks for, never a model: the service's key turns it into one, set in the
+#: Console (T542). 🔴 It asked for the alias `fast`, which went with T542: every classic
+#: search answered 500.
+RELEVANCE_TASK = "knowledge.answer"
 
 #: Grades kept. 1 is "same subject" — the near-miss a member must not be answered from.
 KEEP_AT_OR_ABOVE = 2
@@ -141,13 +139,13 @@ class GatewayRelevanceGate(RerankerProtocol):
         gateway_url: str,
         api_key: str,
         *,
-        model: str | None = None,
+        model: str = RELEVANCE_TASK,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         """Talk to the gateway at ``gateway_url`` with the service's gateway key."""
         self._url = _chat_url(gateway_url)
         self._api_key = api_key
-        self._model = model or os.getenv(RELEVANCE_MODEL_SETTING) or RELEVANCE_MODEL
+        self._model = model
         self._client = http_client or httpx.AsyncClient(
             timeout=_TIMEOUT_SECONDS, event_hooks=tenant_event_hooks()
         )
@@ -168,7 +166,6 @@ class GatewayRelevanceGate(RerankerProtocol):
                 {"role": "user", "content": _user_prompt(query, documents)},
             ],
             "response_format": _response_format(len(documents)),
-            "reasoning_effort": "minimal",
         }
         try:
             response = await self._client.post(

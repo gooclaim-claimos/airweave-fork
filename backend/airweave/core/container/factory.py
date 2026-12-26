@@ -44,7 +44,7 @@ from airweave.adapters.metrics import (
 )
 from airweave.adapters.pubsub.redis import RedisPubSub
 from airweave.adapters.reranker.cohere import CohereReranker
-from airweave.adapters.reranker.relevance_gate import GatewayRelevanceGate
+from airweave.adapters.reranker.relevance_gate import RELEVANCE_TASK, GatewayRelevanceGate
 from airweave.adapters.tokenizer.registry import get_model_spec as get_tokenizer_spec
 from airweave.adapters.tokenizer.tiktoken import TiktokenTokenizer
 from airweave.adapters.webhooks.endpoint_verifier import HttpEndpointVerifier
@@ -1360,7 +1360,11 @@ def _create_search_services(
     classic_reranker = reranker
     gateway_url, gateway_key = os.getenv("LLM_GATEWAY_URL"), os.getenv("LLM_GATEWAY_API_KEY")
     if gateway_url and gateway_key:
-        classic_reranker = GatewayRelevanceGate(gateway_url, gateway_key)
+        classic_reranker = GatewayRelevanceGate(
+            gateway_url,
+            gateway_key,
+            model=os.getenv("RELEVANCE_GATEWAY_MODEL") or RELEVANCE_TASK,
+        )
         logger.info("[SearchFactory] Relevance gate enabled for classic search")
 
     # 4. CollectionMetadataBuilder

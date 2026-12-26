@@ -26,11 +26,12 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 | `DENSE_EMBEDDER` / `EMBEDDING_DIMENSIONS` | `None` | yes | Upstream embedder choice; the model it names must be served by the gateway. Vespa is deployed with `EMBEDDING_DIMENSIONS` (default 1536 in `vespa/init-vespa.sh`) |
 | `ANTHROPIC_BASE_URL` *(env)* | unset → Anthropic | **yes** | Gateway base URL for the search LLM |
 | `ANTHROPIC_API_KEY` | `None` | **yes** | Gateway virtual key. If no provider in the chain has a key, classic and agentic search return 503 |
-| `ANTHROPIC_GATEWAY_MODEL` *(env)* | the model spec's name | **yes** | The alias the gateway serves (`smart`); the gateway refuses vendor names the key is not granted |
+| `ANTHROPIC_GATEWAY_MODEL` *(env)* | the model spec's name | **yes** | The task name `knowledge.answer`; the key turns it into a model, set in the Console (AI Control Center). The gateway refuses a model the key is not granted |
+| `OCR_GATEWAY_MODEL` *(env)* | `mistral-ocr-latest` | **yes** | The task name `knowledge.read` |
+| `RELEVANCE_GATEWAY_MODEL` *(env)* | `knowledge.answer` | — | The task the relevance gate of classic search asks for |
 | `LLM_FALLBACK_CHAIN` | `None` → `together:…, anthropic:…` | — | Comma-separated `provider:model`. With no Together key, only Anthropic is used |
 | `LLM_GATEWAY_URL` *(env)* | unset | **yes** | Enables OCR through the gateway's `/v1/ocr` (no `MISTRAL_API_KEY` needed) and the classic-search relevance gate |
 | `LLM_GATEWAY_API_KEY` *(env)* | unset | with `LLM_GATEWAY_URL` | OCR fails with a sync error if the URL is set without the key; the relevance gate needs both |
-| `RELEVANCE_GATEWAY_MODEL` *(env)* | `fast` | where the gateway has no `fast` | The name the relevance gate asks by; in the cluster `knowledge.answer`. A name the key may not use fails every classic search |
 | `CHUNKER_EMBEDDER` *(env)* | `model2vec` | — | `openai` uses `OPENAI_BASE_URL` for chunk boundaries, without the tenant header |
 | `CHUNKER_OPENAI_MODEL` *(env)* | `text-embedding-3-small` | — | Only with `CHUNKER_EMBEDDER=openai` |
 

@@ -81,7 +81,7 @@ Gooclaim changes, by area:
 | Platform-admin gates | Org create/delete, the cross-org admin endpoints and the Public/Private toggle require `X-Gck-Platform-Admin: true`; `/users/me/organizations` is scoped to the current tenant | `endpoints/organizations.py`, `endpoints/admin.py`, `endpoints/collections.py`, `endpoints/users.py` |
 | Master API key | `api_key.is_master` lets one key act for any organization named in `X-Organization-ID`; an `X-API-Key` is checked before the `AUTH_ENABLED` short-circuit | `context_resolver.py`, migration `0002` |
 | LLM gateway | Embeddings, search LLM (Anthropic), OCR (Mistral) and the relevance gate go through LiteLLM; each request carries `x-litellm-customer-id` = organization id and the label `feature:documents` | `backend/airweave/core/gateway_tenant.py` and its callers |
-| Relevance gate | Classic search keeps only passages graded 2 or 3 (of 0–3) by the gateway's `fast` alias; browse-only entities never reach ranked results | `adapters/reranker/relevance_gate.py`, `domains/search/executor.py` |
+| Relevance gate | Classic search keeps only passages graded 2 or 3 (of 0–3) by a model behind the gateway (task `knowledge.answer`); browse-only entities never reach ranked results | `adapters/reranker/relevance_gate.py`, `domains/search/executor.py` |
 | Library audience | `collection.audience` (`members` / `staff`), required on create, fixed afterwards | `models/collection.py`, `schemas/collection.py`, migration `0003` |
 | Public collections | `collection.is_public`; reads OR in Public collections; search ranks own + Public collections in one Vespa query | `crud/crud_collection.py`, `domains/search/adapters/vector_db/vespa_client.py`, migration `0001` |
 | Native Upload | New source `gooclaim_upload` and `/uploads/*` routes; buckets at `STORAGE_PATH/uploads/{organization_id}/{bucket}`; the original is never handed to the pipeline (it would be deleted) | `platform/sources/gooclaim_upload.py`, `api/v1/endpoints/uploads.py`, migration `0004` |
@@ -281,7 +281,7 @@ ones are listed; the full list is in [docs/05-configuration.md](docs/05-configur
 | `OPENAI_API_KEY` | `None` | yes | Gateway virtual key when `OPENAI_BASE_URL` is set |
 | `ANTHROPIC_BASE_URL` (env) | unset | yes (Gooclaim) | Gateway URL for the search LLM |
 | `ANTHROPIC_API_KEY` | `None` | yes | Gateway virtual key; without it classic/agentic search return 503 |
-| `ANTHROPIC_GATEWAY_MODEL` (env) | model spec name | yes (Gooclaim) | Alias the gateway serves (`smart`) |
+| `ANTHROPIC_GATEWAY_MODEL` (env) | model spec name | yes (Gooclaim) | The task name `knowledge.answer` |
 | `LLM_GATEWAY_URL` / `LLM_GATEWAY_API_KEY` (env) | unset | yes (Gooclaim) | OCR via the gateway's `/v1/ocr`; turns on the relevance gate |
 | `TOGETHER_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `MISTRAL_API_KEY`, `COHERE_API_KEY` | `None` | **leave unset** | Would call that provider directly, bypassing the gateway |
 | `AZURE_DI_ENDPOINT` / `AZURE_DI_KEY` | `None` | **leave unset** | Direct Azure OCR, tried before Mistral |

@@ -63,7 +63,7 @@ def _gate(wire: _Wire, url: str = GATEWAY) -> GatewayRelevanceGate:
 
 
 @pytest.mark.asyncio
-async def test_it_asks_the_gateway_with_the_service_key_and_the_fast_alias() -> None:
+async def test_it_asks_the_gateway_with_the_service_key_and_the_tasks_name() -> None:
     wire = _Wire(_reply({"0": 0, "1": 3, "2": 0}))
     await _gate(wire).rerank(QUESTION, DOCS)
 
@@ -71,8 +71,11 @@ async def test_it_asks_the_gateway_with_the_service_key_and_the_fast_alias() -> 
     assert str(req.url) == f"{GATEWAY}/v1/chat/completions"
     assert req.headers["Authorization"] == f"Bearer {KEY}"
     body = wire.body()
-    assert body["model"] == "fast"
+    assert body["model"] == "knowledge.answer"
     assert body["response_format"]["type"] == "json_schema"
+    # How hard a model thinks is the model's own setting, in the Console (gooclaim_shared.
+    # ai_model_settings). 🔴 It sent `minimal`, which gpt-6-luna does not take.
+    assert not {"reasoning_effort", "max_tokens", "max_completion_tokens"} & set(body)
     user = body["messages"][1]["content"]
     assert QUESTION in user
     for i, doc in enumerate(DOCS):
