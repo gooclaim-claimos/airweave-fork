@@ -133,13 +133,13 @@ ROW_10 = f"| 10 | City Hospital 10 | 410010 |\n{RULE}\n{_numbered(11, 14)}"
         "\n\n",  # a parser parted it on one page
         "\n|  |  |  |\n|  | **PUNE** |  |\n\n",  # after an empty row and a group
         "\n\n\f\n\n",
-        "\n\n\f\n\n|  |  | (old wing) |\n" + RULE + "\n",  # the end of a row the page cut
+        "\n\n\f\n\n|  |  | requirement is payable |\n" + RULE + "\n",  # the end of a row the page cut
     ],
 )
 def test_the_next_serial_number_proves_one_table(between: str) -> None:
     rows = _numbered(10, 14) if RULE in between else ROW_10
-    (*_, last) = tables.cut(f"## Network\n\n{LIST}\n{_numbered(1, 10)}{between}{rows}")
-    assert last.text.startswith(f"## Network\n\n{LIST}\n") and "Hospital 10" in last.text
+    (*_, last) = tables.cut(f"## Items excluded\n\n{LIST}\n{_numbered(1, 10)}{between}{rows}")
+    assert last.text.startswith(f"## Items excluded\n\n{LIST}\n") and "Hospital 10" in last.text
 
 
 def test_a_group_at_the_top_of_a_page_names_no_columns() -> None:
@@ -166,10 +166,30 @@ def test_the_head_of_another_ward_is_news(mark: str) -> None:
     assert not any("GENERAL" in one for one in pieces[5:]) and all("PRIV" in one for one in pieces[5:])
 
 
-def test_a_foot_that_speaks_of_exclusions_does_not_part_a_table() -> None:
+def test_a_ward_that_fills_the_rest_has_no_title_of_the_one_before() -> None:
+    pages = [f"{ward}\n\n{LIST}\n{_numbered(1, 5)}" for ward in ("ICU", *["GENERAL WARD"] * 4)]
+    pieces = [p.text for p in tables.cut("\n\n\f\n\n".join(pages)) if p.is_table]
+    assert len(pieces) == 5 and not any("ICU" in one for one in pieces[1:])
+
+
+@pytest.mark.parametrize("between", ["\n\n", "\n\n\f\n\n"])
+def test_covered_and_not_covered_in_one_numbering_are_two_tables(between: str) -> None:
+    """🔴 "What is not covered" stood over Ambulance, which is (review)."""
+    rule = "\n| --- | --- |\n"
+    text = f"| S.No | What is not covered |{rule}| 1 | War |\n| 2 | Diving |{between}| What is covered |  |{rule}| 3 | Ambulance |"
+    assert "not covered" not in tables.cut(text)[-1].text
+    text = f"## Exclusions\n\n| S.No | Item |{rule}| 1 | War |{between}| BENEFITS |  |{rule}| 2 | Ambulance |"
+    assert "Exclusions" not in tables.cut(text)[-1].text
+
+
+@pytest.mark.parametrize(
+    "foot",
+    ["For exclusions read the policy wording", "All rates in INR", "GST of 18% extra", "Toll free 1800 (24 hours)"],
+)
+def test_a_foot_does_not_part_a_table(foot: str) -> None:
     pages = [f"{LIST}\n{_numbered(1, 5)}"]
     pages += [f"{_numbered(n, n + 1)}\n{RULE}\n{_numbered(n + 1, n + 5)}" for n in (5, 10)]
-    text = "\n\n\f\n\n".join(f"{one}\n\nFor exclusions read the policy wording" for one in pages)
+    text = "\n\n\f\n\n".join(f"{one}\n\n{foot}" for one in pages)
     assert [LIST in piece.text for piece in tables.cut(text)] == [True] * 3
 
 

@@ -31,6 +31,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 from airweave.platform.chunkers.pages import Running, may_be_page_number
+from airweave.platform.chunkers.paid import disagree
 
 #: The longest piece of a table, in characters, with all it repeats. A call shows its AI 2,500 of a
 #: piece (gooclaim-engine, `voice_knowledge.py`); the semantic chunker's pieces are about as long.
@@ -192,7 +193,7 @@ def cut(text: str) -> list[Piece]:
     found = list(_tables(text))
     running = Running(text)
     for number, table in enumerate(found):
-        if before is not None and _goes_on(before, table, text, running):
+        if before is not None and _goes_on(before, table, text, running, title):
             table = _named(table, before)
         else:
             title, group = "", None
@@ -290,7 +291,7 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
     return taken
 
 
-def _goes_on(before: Table, table: Table, text: str, running: Running) -> bool:
+def _goes_on(before: Table, table: Table, text: str, running: Running, title: str) -> bool:
     """Whether this is the table before it: its names over the page, or its next serial number.
 
     🔴 A first line that only looked like the rows before it was "Age | 25 | 35", the names of a
@@ -304,6 +305,11 @@ def _goes_on(before: Table, table: Table, text: str, running: Running) -> bool:
         return False
     # 🔴 "PRIVATE WARD" over this page and "GENERAL WARD" over the one before is news.
     if not running.says_nothing(between, before.end):
+        return False
+    # One numbering may run through what is covered and what is not.
+    over = [title, *before.says_names, *(row.text for row in before.rows if row.is_alone)]
+    lone = "".join(table.names[0].cells) if table.has_a_lone_cell else ""
+    if not lone[:1].islower() and any(disagree(lone, said) for said in over):
         return False
     # On one page a parser parts a table too: there its next serial number is the only proof.
     if pages and before.says_names and table.says_names == before.says_names:

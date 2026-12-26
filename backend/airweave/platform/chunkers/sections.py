@@ -200,11 +200,12 @@ class Outline:
             said = line.text.strip()
             while unread and unread[0] <= line.start:
                 self._hold(Heading(unread.pop(0), "", 0))
+            if self.running.is_new(line.start + len(line.text) - len(line.text.lstrip())):
+                self._hold(Heading(line.start, "", 0))
+                lists.end()
             if not said or said in self.running or self.running.is_number(line.start):
                 continue
             last = self._headings[-1] if self._headings else None
-            if self._changes_nothing(line, last):
-                continue
             heading = _heading(line, last)
             if heading is None:
                 # Three headings of a kind and no text: a table of contents, and it ends here.
@@ -225,14 +226,6 @@ class Outline:
             seen[heading.style] = heading.value
             if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
                 run = []
-
-    def _changes_nothing(self, line: Line, last: Heading | None) -> bool:
-        """What the page before had there too, unless it is marked, or speaks against ``last``."""
-        said = line.text.strip()
-        place = line.start + len(line.text) - len(line.text.lstrip())
-        if said.startswith("#") or not self.running.is_no_news(place):
-            return False
-        return not (last and any(disagree(said, over.title) for over in last.chain))
 
     def _read_text(
         self, line: Line, last: Heading | None, lists: _Lists, *, ends_contents: bool

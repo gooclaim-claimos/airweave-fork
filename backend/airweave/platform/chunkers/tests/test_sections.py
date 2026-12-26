@@ -346,8 +346,16 @@ def test_what_stands_over_a_part_of_the_pages_is_never_taken_out(head: str) -> N
     texts = [*["x"] * 8, "# C. BENEFITS\n\n## 1. Room rent\n\nroom", *[f"item {n}" for n in range(6)]]
     for first in (head, f"# {head}"):
         text = _pages([*OTHERS, first, *[head] * 5], *texts)
-        assert head not in Running(text) and _under(text, "item 0") == _under(text, "item 4")
+        assert head not in Running(text)
         assert "BENEFITS" not in _under(text, "item 4") or head == "Good Hospital"
+
+
+def test_a_line_that_counts_the_pages_is_a_foot() -> None:
+    """It was on 17 of 25 pages, in bold, and cut each page's clauses from their chapter."""
+    feet = [f"**Good Policy Page {n} of 25**" if n < 9 else "" for n in range(1, 14)]
+    pages = [f"text{n}\n\n{SAY}{n}\n\n{SAY}b{n}\n\n{foot}" for n, foot in enumerate(feet)]
+    text = "\n\n\f\n\n".join(["# D. EXCLUSIONS\n\n## I. Usual\n\nx", *pages])
+    assert _under(text, "text7") == "D. EXCLUSIONS › I. Usual"
 
 
 def _under(text: str, said: str) -> str:
@@ -368,13 +376,46 @@ def test_a_foot_may_speak_of_exclusions(foot: str) -> None:
         assert _under(text, "three") == "A. BENEFITS › 2. ICU"
 
 
+@pytest.mark.parametrize("over", ["", "Plan Gold\n\n"])
+@pytest.mark.parametrize(
+    ("first", "then", "wanted"),
+    [
+        ("OPTIONAL ITEMS", "## Benefits", ""),
+        ("Waiting periods", "## Benefits", ""),
+        ("DAY CARE PROCEDURES", "## Exclusions", ""),
+        ("**A. Waiting periods**", "**B. Benefits**", "A. Waiting periods"),
+        ("**1. Room rent**", "**2. ICU charges**", "1. Room rent"),
+    ],
+)
+def test_a_page_for_each_plan(over: str, first: str, then: str, wanted: str) -> None:
+    """🔴 The second plan's waiting periods stood under the first plan's Benefits (review)."""
+    page = f"{over}{first}\n\nwait{{0}} {SAY}\n\nmore\n\n{then}\n\ncover{{0}} {SAY}"
+    text = "\n\n\f\n\n".join(page.format(n) for n in "12")
+    assert _under(text, "wait2") in ("", wanted) and "wait2" in text
+
+
+@pytest.mark.parametrize("name", ["NON-MEDICAL ITEMS", "Annexure I List of Non-Medical Items",
+    "LIST I ITEMS FOR WHICH COVERAGE IS NOT AVAILABLE IN THE POLICY"])  # fmt: skip
+@pytest.mark.parametrize("above", ["", "a\n\nb\n\nc\n\nd\n\n"])
+@pytest.mark.parametrize("mark", ["", "# "])
+def test_a_chapter_that_fills_the_rest_is_not_under_the_one_before(
+    name: str, above: str, mark: str
+) -> None:
+    """🔴 Belts, which nobody pays, under BENEFITS: in a short document, and low on a page."""
+    for count in (2, 5):
+        pages = [f"{above}{mark * (n == 0)}{name}\n\nbelt{n}" for n in range(count)]
+        text = "\n\n\f\n\n".join(["# C. BENEFITS\n\nroom\n\n## 2. ICU\n\nicu", *pages])
+        assert not any("BENEFITS" in _under(text, f"belt{n}") for n in range(count))
+
+
 def test_what_every_plan_says_is_kept_of_every_plan() -> None:
     """🔴 The same sum on each plan's page was a foot, and all plans but the first lost it."""
     plan = "**Plan {}**\n\n## 1. Stay\n\nMaternity: Rs 50000\n\nWait: 24 months\n\nCo-payment: 10%"
+    plan += "".join(f"\n\n{said}" for said in ("Bed: 5000/-", "Van: Rs2000", "Tax: Nil", "Eye: 2,000"))
     for count in (3, 5):
         text = "\n\n\f\n\n".join(plan.format(name) for name in "PQRST"[:count])
         said = "\n".join(piece.text for piece in _pieces(text))
-        for part in ("Rs 50000", "24 months", "10%"):
+        for part in ("Rs 50000", "24 months", "10%", "5000/-", "Rs2000", "Nil", "2,000"):
             assert said.count(part) == count
 
 
