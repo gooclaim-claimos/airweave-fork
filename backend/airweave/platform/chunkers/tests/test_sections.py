@@ -147,6 +147,14 @@ COVER = f"# C. BENEFITS\n\n## 1. Hospital\n\n{SAY * 9}\n\n## 2. Ambulance\n\n{SA
         f"## 3. EXCLUSIONS\n\n{SAY * 9}Mine",
         f"## 3. EXCLUSIONS\n\n## 4. War\n\n{SAY * 9}Mine",
         f"**I. EXCLUSIONS**\n\n{SAY * 9}Mine",
+        f"## I. EXCLUSIONS\n\nx\n\n## 3. War\n\n{SAY * 20}Mine",
+        f"The Company shall not be liable to make any payment in respect of:\n\n## 3. War\n\n{SAY * 9}Mine",
+        f"| D. EXCLUSIONS | D. EXCLUSIONS |\n| --- | --- |\n| a | b |\n\n## 3. War\n\n{SAY * 9}Mine",
+        f"## 3. GENERAL EXCEPTIONS\n\n{SAY * 9}Mine",
+        f"## 3. What is not insured\n\n{SAY * 9}Mine",
+        f"## 3. अपवर्जन\n\n{SAY * 9}Mine",
+        f"## 3. क्या कवर नहीं है\n\n{SAY * 9}Mine",
+        f"## 3. Kya cover nahi hai\n\n{SAY * 9}Mine",
     ],
 )
 def test_an_exclusion_never_stands_under_the_benefits(after: str) -> None:
@@ -310,9 +318,9 @@ def test_a_running_line_is_at_the_edge_of_nearly_every_page() -> None:
     assert "## ICU charges" not in in_turn and not Running("\f".join(["a\nb"] * 5)).is_number(0)
 
 
-PAID = ("Benefits", "What is covered", "Coverage", "Section B: Benefits", "Optional Covers")
-NOT_PAID = ("Exclusions", "What is not covered", "What we do not pay", "Items not payable")
-WRITTEN = ("# {}", "## {}", "### {}", "**{}**", "{}", "{}:", "| {} |  |\n| --- | --- |", "## <u>{}</u>")
+PAID = ("Benefits", "What is covered", "Coverage", "Section B: Benefits", "Optional Covers", "क्या कवर है")
+NOT_PAID = ("Exclusions", "What is not covered", "What we do not pay", "Items not payable", "General Exceptions", "What is not insured", "अपवर्जन", "क्या कवर नहीं है", "Kya cover nahi hai", "The Company shall not be liable to make any payment under this Policy in respect of:")
+WRITTEN = ("# {}", "## {}", "### {}", "**{}**", "{}", "{}:", "| {} |  |\n| --- | --- |", "| {0} | {0} |\n| --- | --- |", "## <u>{}</u>")
 
 
 def _policy(pick: random.Random) -> str:

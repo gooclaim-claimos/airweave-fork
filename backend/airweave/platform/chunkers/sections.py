@@ -53,16 +53,19 @@ _NUMBER = re.compile(
 )
 #: A short line with one of these may begin a chapter of its own, whatever stands over it.
 _CHAPTER = re.compile(
-    r"\b(?:exclu|benefit|cover|condition|definition|claim|premium|schedule|grievance|general"
-    r"|waiting|payable|limit|not\b|what we)",
+    r"\b(?:exclu|excep|benefit|cover|condition|definition|claim|premium|schedule|grievance|general"
+    r"|waiting|payable|limit|disallow|deduction|not\b|nahi|what we)|अपवर्जन|बहिष्करण|लाभ|कवर|दावा",
     re.IGNORECASE,
 )
 _NOT_PAID = re.compile(
-    r"\bexclu|\bnon-?\s?(?:payable|admissible)|\binadmissible"
-    r"|\bnot\s+(?:be\s+)?(?:cover|pa(?:y|id)|admissible|reimburs)",
+    r"\bexclu|\bexceptions?\b|\bdisallow|\bdeductions?\b"
+    r"|\bnon-?\s?(?:payable|admissible)|\binadmissible"
+    r"|\bnot\s+(?:be\s+)?(?:cover|pa(?:y|id)|admissible|reimburs|insured|liable)"
+    r"|\b(?:cover|pay|paid|milega|milta|milti)\b.{0,20}\bnahi|\bnahi\b.{0,20}\b(?:cover|mileg|milt)"
+    r"|अपवर्जन|बहिष्करण|(?:कवर|भुगतान|देय|शामिल|मिले).{0,20}नहीं|नहीं.{0,20}(?:कवर|भुगतान|मिले)",
     re.IGNORECASE,
 )
-_PAID = re.compile(r"\bbenefits?\b|\bcover(?:s|age|ages|ed)?\b|\bpayable\b", re.IGNORECASE)
+_PAID = re.compile(r"\bbenefits?\b|\bcover(?:s|age|ages|ed)?\b|\bpayable\b|लाभ|कवर", re.IGNORECASE)
 #: A chapter's name is short.
 WORDS = 7
 _FENCE = ("```", "~~~")
@@ -178,7 +181,8 @@ class Outline:
                 continue
             placed = _placed(heading, last, seen.get(heading.style), is_bare=len(run) > 1)
             if any(_disagree(heading.title, over.title) for over in placed.over):
-                placed = replace(placed, over=())  # what was open stays so: "II." may follow "I."
+                # Nor does a later number go back to what this one does not belong to.
+                placed = replace(placed, over=(), open=())
             self._headings.append(placed)
             seen[heading.style] = heading.value
             if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
@@ -277,12 +281,14 @@ def _may_be_a_chapter(
     """Whether a line the parser did not mark looks like a heading: what comes may be under it."""
     if said.startswith("|"):  # a title in a box
         cells = [cell for cell in said.strip("|").split("|") if cell.strip()]
-        said = cells[0].strip() if len(cells) == 1 else ""
+        # A merged cell of a Word file comes once for each column it is over.
+        said = cells[0].strip() if len({cell.strip() for cell in cells}) == 1 else ""
     title = _plain(said)
     if last is None or not title or said in _BUILDER or said.startswith((">", "```", "~~~")):
         return False
     is_short = len(title) <= HEADING and title[-1] not in ".;,"
-    if is_short and any(_disagree(title, heading.title) for heading in last.chain):
+    # Of any length when it opens a list: "The Company shall not be liable to pay for:".
+    if (is_short or title[-1] == ":") and any(_disagree(title, h.title) for h in last.chain):
         return True
     if is_short and title[0].isupper() and len(title.split()) <= WORDS and _CHAPTER.search(title):
         return True
