@@ -48,6 +48,22 @@ npm run lint
 npm run build
 ```
 
+## Are the library's answers whole? (T560)
+
+`backend/scripts/eval_library.py` asks 55 questions over seven public documents (`eval_library_questions.json`): policy wording,
+Customer Information Sheet, TPA guide, CGHS memorandum and rates, a hospital's tariff, a network list; in eight languages; four have
+no answer. Each says what must stand together in ONE piece: a rate and its column's name, an illness and the waiting period it is
+listed under, within what a call shows of a piece (2,500 characters). Run it before and after every change of how documents are read, cut or searched; a change that makes one kind of
+document worse does not ship.
+
+```bash
+python scripts/eval_library.py pieces --documents <folder>    # no server, no AI call; needs the splitter's small model
+LIBRARY_KEY=... python scripts/eval_library.py search --library http://localhost:8001 \
+  --organization <uuid> --collection <readable id>            # a library that holds these documents
+```
+
+The documents' text is not in git (it is its publishers'); the questions name each source and the text's SHA-256.
+
 ## Gooclaim tests
 
 | Area | Tests |
