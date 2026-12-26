@@ -14,7 +14,8 @@ What the field does, and so do we (Docling's `repeat_table_header`, Unstructured
 
 🔴 A wrong name is worse than none: the AI would answer with confidence. Names, title and group are
 taken from another page only when nothing but page numbers and running heads stands between, and the
-first line has the form of the row under it. Else the table keeps what the document gives it.
+document shows that the table goes on: it repeats the names, or its serial numbers go on (26, 27).
+Else the table keeps what the document gives it.
 
 Known by its FORM, a Markdown table, in every kind of document: no list of documents and no setting.
 Chonkie's `TableChunker` is not used: it takes the first line for the names. In ours that is often a
@@ -47,9 +48,7 @@ _DASHES = re.compile(r":?-+:?")
 _NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
 _YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
 _PAGE_NUMBER = re.compile(r"\W*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\W*$", re.IGNORECASE)
-#: "3,00,000" over a column is a sum insured far more often than a rate.
-_ROUND = re.compile(r"\D*[1-9][\d,]*0,?000\b")
-_NOTHING = frozenset({"", "nil", "na", "n/a", "n.a.", "-", "--", "none"})
+_NOTHING = frozenset({"", "nil", "na", "none"})  # without their dots and dashes
 _NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
 
 
@@ -94,6 +93,12 @@ class Line:
         return any(number for number, _ in self.form)
 
     @property
+    def serial(self) -> int | None:
+        """The number of the row, when its first cell is one."""
+        first = self.cells[0].rstrip(".") if self.cells else ""
+        return int(first) if first.isdecimal() and len(first) < 7 else None
+
+    @property
     def is_alone(self) -> bool:
         """One cell filled, of several: a heading, or something with nothing said of it."""
         return len(self.cells) > 1 and sum(map(bool, self.cells)) == 1
@@ -109,7 +114,7 @@ class Line:
             return False
         cell = next(filter(None, self.cells))
         written = cell.isupper() or cell.startswith("**") or cell.endswith(":")
-        return written and cell.casefold() not in _NOTHING
+        return written and "".join(filter(str.isalnum, cell)).casefold() not in _NOTHING
 
     @property
     def is_data(self) -> bool:
@@ -259,19 +264,29 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
 
 
 def _running(text: str) -> frozenset[str]:
-    """Heads and feet of pages: at the edge of most pages, of three at least. A title is on one."""
+    """Heads and feet of pages: at the edge of most pages, of three at least. A title is on one.
+
+    A heading may come back ("## ICU charges" on every other page): it must be on nearly all.
+    """
     pages = [
         [line for raw in page.splitlines() if (line := raw.strip())] for page in text.split("\f")
     ]
     on = Counter(line for page in pages for line in {*page[:2], *page[-2:]} if line[0] != "|")
-    return frozenset(line for line, count in on.items() if count >= max(3, len(pages) / 2))
+    return frozenset(
+        line
+        for line, count in on.items()
+        if count >= max(3, len(pages) * (0.8 if line[0] == "#" else 0.5))
+    )
 
 
 def _goes_on(before: Table, table: Table, between: str, running: frozenset[str]) -> bool:
-    """Whether this is the table of the page before: the same names again, or a row for a start.
+    """Whether this is the table of the page before: its names again, or its next serial number.
 
-    A row has the form of the rows before it and after it. Round sums may be names: left alone.
+    🔴 A first line that only looked like the rows before it was "Age | 25 | 35", the names of a
+    premium chart (review, 2026-12-26). Without one of the two proofs nothing is carried.
     """
+    if before.names[0].is_data:  # it had no names itself
+        return False
     if between.count("\f") != 1 or table.columns != before.columns:
         return False
     if any(
@@ -281,14 +296,8 @@ def _goes_on(before: Table, table: Table, between: str, running: frozenset[str])
         return False
     if [line.cells for line in table.names] == [line.cells for line in before.names]:
         return True
-    first = table.names[0]
-    sums = [cell for cell, (number, _) in zip(first.cells, first.form, strict=True) if number]
-    return (
-        first.is_data
-        and not all(_ROUND.match(cell) for cell in sums)
-        and first.form in [row.form for row in before.rows]
-        and all(first.form == row.form for row in table.rows[:1])
-    )
+    last = next((row.serial for row in reversed(before.rows) if not row.is_alone), None)
+    return last is not None and table.names[0].serial == last + 1
 
 
 def _named(table: Table, before: Table) -> Table:

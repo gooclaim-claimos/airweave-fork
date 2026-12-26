@@ -91,17 +91,48 @@ def test_a_group_that_fits_a_piece_is_not_cut() -> None:
         assert sum(group in p.text for p in pieces) == 1, before
 
 
-def test_a_table_that_goes_on_over_a_page_gets_the_names_of_the_page_before() -> None:
-    second = "| Service number 90 of this ward | 9000 | 9050 |\n| --- | --- | --- |\n"
-    head = "General Hospital"
+LIST = "| No | Hospital | PIN |\n| --- | --- | --- |"
+
+
+def _numbered(first: int, last: int) -> str:
+    return "\n".join(f"| {n} | City Hospital {n} | 41{n:04} |" for n in range(first, last))
+
+
+def test_a_list_that_goes_on_over_pages_gets_its_names_and_title() -> None:
+    """Its serial numbers go on: 9, 10. A running head is no title, a page's number no text."""
+    head, rule = "General Insurance", "| --- | --- | --- |\n"
     text = (
-        f"{head}\n\n## Ward charges\n\n{_table(10)}\n\nPage 7 of 9\n\n\f\n\n"
-        f"{head}\n\n{second}{_rows(91, 95)}\n\n\f\n\n{head}\n\nThe end of it."
+        f"{head}\n\n## Network hospitals\n\n{LIST}\n{_numbered(1, 10)}\n\nPage 1 of 3\n\n\f\n\n"
+        f"{head}\n\n{_numbered(10, 11)}\n{rule}{_numbered(11, 20)}\n\nPage 2 of 3\n\n\f\n\n"
+        f"{head}\n\n{_numbered(20, 21)}\n{rule}{_numbered(21, 30)}"
     )
-    page_two = tables.cut(text)[1]
-    # Its title too, and the running head is no title.
-    assert f"## Ward charges\n\n{NAMES}\n| Service number 90 of" in page_two.text
-    assert text.count("\f", 0, page_two.start) == 1  # and it is still on its own page
+    for number, page in enumerate(tables.cut(text)):
+        assert f"## Network hospitals\n\n{LIST}\n| {max(1, number * 10)} | City" in page.text
+        assert text.count("\f", 0, page.start) == number
+
+
+def test_a_table_that_repeats_its_names_on_the_next_page_keeps_its_title() -> None:
+    pieces = tables.cut(f"## Ward charges\n\n{_table(4)}\n\n\f\n\n{NAMES}\n{_rows(5, 9)}")
+    assert pieces[1].text.startswith(f"## Ward charges\n\n{NAMES}\n| Service number 5")
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        "| 12 | City Hospital | 411001 |",  # not the next number
+        "| Oxygen | NA | 600 |",
+        "| Age band | 125000 | 175000 |",
+        "| Family size | 1 | 2 |",
+        "| 5 | 10 | 15 |",
+    ],
+)
+def test_what_does_not_show_that_it_goes_on_gets_no_names(first: str) -> None:
+    more = f"{first}\n| --- | --- | --- |\n| Adult | 4500 | 6200 |"
+    text = f"{LIST}\n{_numbered(1, 10)}\n\n\f\n\n{more}\n\n\f\n\n{more}"
+    pieces = tables.cut(text)
+    assert not any(LIST in p.text for p in pieces[1:])
+    # Nor is a row that stood for names handed on.
+    assert [text.count("\f", 0, p.start) for p in pieces] == [0, 1, 2]
 
 
 @pytest.mark.parametrize("names", ["| City | Rate 2025 | Rate 2026 |", "| City | 2025 | 2025-26 |"])
@@ -151,7 +182,7 @@ def test_an_empty_corner_does_not_make_a_row_a_name() -> None:
 
 
 def test_a_service_without_a_price_is_put_over_nothing() -> None:
-    for alone in ("| Ambulance |  |  |", "|  | NIL |  |", "|  |  | GIVEN |"):
+    for alone in ("| Ambulance |  |  |", "|  | N.A. |  |", "|  |  | GIVEN |"):
         text = f"{NAMES}\n| ICU CHARGES |  |  |\n{_rows(1, 5)}\n{alone}\n{_rows(5, 150)}"
         pieces = tables.cut(text)
         assert len(pieces) > 2
@@ -173,6 +204,9 @@ def test_a_title_on_two_pages_is_no_running_head() -> None:
     text = "\n\n\f\n\n".join(page.format(ward) for ward in ("ICU", "OPD", "ICU"))
     last = tables.cut(text)[-1].text
     assert "OPD" not in last and last.count("## ICU charges") == 1
+    in_turn = "\n\n\f\n\n".join(page.format(ward) for ward in ("ICU", "OPD") * 3)
+    for piece in tables.cut(in_turn):
+        assert ("ICU" in piece.text) != ("OPD" in piece.text)
 
 
 def test_a_heading_at_the_foot_of_a_page_is_not_the_note_of_the_table_over_it() -> None:
