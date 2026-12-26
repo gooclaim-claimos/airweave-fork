@@ -37,8 +37,9 @@ BACKEND = Path(__file__).resolve().parents[1]
 KEY_DAYS = 365
 #: A key a person could guess would open every tenant's library.
 KEY_LENGTH = 32
-#: Three waits of three minutes: the job has fifteen in all (gooclaim-infra, migrate.yaml).
-TRIES, PAUSE = 36, 5
+#: By the clock, whatever a request does: three waits of three minutes and one upload of two are
+#: less than the fifteen the job has (gooclaim-infra, chart/templates/migrate.yaml).
+WAIT, PAUSE, UPLOAD = 180, 5, 120
 
 
 def tables() -> None:
@@ -103,15 +104,16 @@ def application(folder: Path, dimensions: int, version: str) -> bytes:
 
 
 def _until(what: str, ready) -> None:
-    for left in range(TRIES, 0, -1):
+    ends = time.monotonic() + WAIT
+    while True:
         try:
             if ready():
                 return
         except (httpx.HTTPError, ValueError, KeyError):  # while it starts it may say anything
             pass
-        if left > 1:
-            time.sleep(PAUSE)
-    raise SystemExit(f"{what} after {TRIES * PAUSE} seconds")
+        if time.monotonic() + PAUSE > ends:
+            raise SystemExit(f"{what} after {WAIT} seconds")
+        time.sleep(PAUSE)
 
 
 def search_store(folder: Path) -> None:
@@ -121,7 +123,7 @@ def search_store(folder: Path) -> None:
         raise SystemExit("EMBEDDING_DIMENSIONS is not set")
     app = f"{config}/application/v2/tenant/default"
     version = os.getenv("BUILD_SHA", "unknown")
-    with httpx.Client(timeout=120) as ask:
+    with httpx.Client(timeout=PAUSE) as ask:
         _until(
             "Vespa's config server does not answer",
             lambda: ask.get(f"{config}/state/v1/health").json()["status"]["code"] == "up",
@@ -130,6 +132,7 @@ def search_store(folder: Path) -> None:
             f"{app}/prepareandactivate",
             content=application(folder, settings.EMBEDDING_DIMENSIONS, version),
             headers={"Content-Type": "application/zip"},
+            timeout=UPLOAD,
         )
         if said.status_code != 200:
             raise SystemExit(

@@ -93,8 +93,8 @@ def vespa(monkeypatch):
     monkeypatch.setattr(
         p.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)
     )
-    monkeypatch.setattr(p, "TRIES", 2)
-    monkeypatch.setattr(p, "PAUSE", 0)
+    monkeypatch.setattr(p, "WAIT", 0.02)
+    monkeypatch.setattr(p, "PAUSE", 0.01)
     monkeypatch.setenv("VESPA_CONFIG_URL", "http://vespa:19071")
     return said
 
@@ -125,3 +125,8 @@ def test_the_image_holds_every_model_the_code_asks_for():
         one.encoding_name for kind in TOKENIZER_REGISTRY.values() for one in kind.values()
     }
     assert asked <= set(fetched.ENCODINGS)
+
+
+def test_all_waits_fit_the_time_the_job_has():
+    """A request that hangs counts too: the last try may begin just before the end."""
+    assert 3 * (p.WAIT + p.PAUSE) + p.UPLOAD < 900 - 120  # two minutes for the image and the tables
