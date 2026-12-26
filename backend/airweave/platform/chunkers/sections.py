@@ -28,7 +28,8 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
-from airweave.platform.chunkers.pages import Running, may_be_page_number
+from airweave.platform.chunkers.pages import Running
+from airweave.platform.chunkers.paid import disagree
 
 #: The longest piece, in characters, with the headings over it; as `tables.PIECE`.
 PIECE = 2_000
@@ -57,20 +58,15 @@ _CHAPTER = re.compile(
     r"|waiting|payable|limit|disallow|deduction|not\b|nahi|what we)|अपवर्जन|बहिष्करण|लाभ|कवर|दावा",
     re.IGNORECASE,
 )
-_NOT_PAID = re.compile(
-    r"\bexclu|\bexceptions?\b|\bdisallow|\bdeductions?\b"
-    r"|\bnon-?\s?(?:payable|admissible)|\binadmissible"
-    r"|\bnot\s+(?:be\s+)?(?:cover|pa(?:y|id)|admissible|reimburs|insured|liable)"
-    r"|\b(?:cover|pay|paid|milega|milta|milti)\b.{0,20}\bnahi|\bnahi\b.{0,20}\b(?:cover|mileg|milt)"
-    r"|अपवर्जन|बहिष्करण|(?:कवर|भुगतान|देय|शामिल|मिले).{0,20}नहीं|नहीं.{0,20}(?:कवर|भुगतान|मिले)",
-    re.IGNORECASE,
-)
-_PAID = re.compile(r"\bbenefits?\b|\bcover(?:s|age|ages|ed)?\b|\bpayable\b|लाभ|कवर", re.IGNORECASE)
 #: A chapter's name is short.
 WORDS = 7
 _FENCE = ("```", "~~~")
 _BUILDER = frozenset({"# Metadata", "# Content"})  # written by the text builder over every document
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50}
+
+
+#: How a line is numbered, and its number: "1.1" and (7, 15).
+type Number = tuple[str, tuple[int, ...]]
 
 
 @dataclass(frozen=True)
@@ -130,6 +126,46 @@ class _Section:
         return bool(self.chain and self.lines) and self.chain[-1].start == self.lines[0].start
 
 
+class _Lists:
+    """The numbered points in the text: since the last heading, and those that headings cut."""
+
+    def __init__(self) -> None:
+        self.points: set[Number] = set()
+        self._before: list[tuple[Heading, set[Number]]] = []
+
+    def end(self) -> None:
+        """No list goes on from here."""
+        self.points, self._before = set(), []
+
+    def cut_by_a_heading(self, last: Heading | None) -> None:
+        """A heading comes, after the points under ``last``."""
+        if last and self.points:
+            self._before.append((last, self.points))
+        self.points = set()
+
+    def goes_on(self, numbered: Number, last: Heading | None) -> Heading | None:
+        """The heading this line goes back to, when a list goes on that a heading had cut.
+
+        "7.14 …", the heading "**(i)** Any sterilization", then "7.15 War": not under "(i)", but
+        where 7.14 was. Only a heading that is over the last one too, so what is said stays true.
+        """
+        style, value = numbered
+        if last is None or not value or value[-1] == 1:
+            return None
+        before = (style, (*value[:-1], value[-1] - 1))
+        if before in self.points or (last.style, last.value) == before:
+            return None
+        for at in range(len(self._before) - 1, -1, -1):
+            heading, points = self._before[at]
+            if before in points:
+                if not heading.title or heading not in last.chain[:-1]:
+                    return None
+                self.points = points
+                del self._before[at:]
+                return heading
+        return None
+
+
 class Outline:
     """The headings of a whole document, so that a part of it knows what it stands under."""
 
@@ -137,56 +173,71 @@ class Outline:
         """Read the headings of ``text``."""
         self.running = Running(text)
         self._headings: list[Heading] = []
+        #: Where each begins to hold. A heading holds again where the list it is over goes on.
+        self._starts: list[int] = []
         self._kept: set[str] = set()
         self._read(text)
-        self._starts = [heading.start for heading in self._headings]
 
     @property
     def has_form(self) -> bool:
         """Whether there are headings to go by."""
-        return sum(bool(heading.title) for heading in self._headings) >= HEADINGS
+        return len({heading.start for heading in self._headings if heading.title}) >= HEADINGS
 
     def at(self, place: int) -> tuple[Heading, ...]:
         """The headings the text at ``place`` stands under."""
         found = bisect_right(self._starts, place)
         return self._headings[found - 1].chain if found else ()
 
+    def _hold(self, heading: Heading, start: int | None = None) -> None:
+        """``heading`` is over the text from ``start``, which is where it stands if not said."""
+        self._headings.append(heading)
+        self._starts.append(heading.start if start is None else start)
+
     def _read(self, text: str) -> None:
-        unread = _unread(text)
+        unread = _unread(text, self.running)
         seen: dict[str, tuple[int, ...]] = {}
-        points: set[tuple[str, tuple[int, ...]]] = set()  # of a list in the text, since a heading
+        lists = _Lists()
         run: list[str] = []  # how the headings before are numbered, with no text between
         for line in _lines(text):
             said = line.text.strip()
             while unread and unread[0] <= line.start:
-                self._headings.append(Heading(unread.pop(0), "", 0))
+                self._hold(Heading(unread.pop(0), "", 0))
             if not said or said in self.running or self.running.is_number(line.start):
                 continue
             last = self._headings[-1] if self._headings else None
             heading = _heading(line, last)
             if heading is None:
-                numbered = _numbering(said, last)
                 # Three headings of a kind and no text: a table of contents, and it ends here.
                 is_contents = len(run) >= HEADINGS and len(set(run[-HEADINGS:])) == 1
-                if is_contents or _may_be_a_chapter(said, numbered, points, last):
-                    self._headings.append(Heading(line.start, "", 0))
-                    points.clear()
-                points.add(numbered)
+                self._read_text(line, last, lists, ends_contents=is_contents)
                 run = []
                 continue
-            points.clear()
+            lists.cut_by_a_heading(last)
             run.append(heading.style)
             if run[-HEADINGS:] == [""] * HEADINGS:  # the names of a table's columns
-                self._headings.append(Heading(line.start, "", 0))
+                self._hold(Heading(line.start, "", 0))
                 continue
             placed = _placed(heading, last, seen.get(heading.style), is_bare=len(run) > 1)
-            if any(_disagree(heading.title, over.title) for over in placed.over):
+            if any(disagree(heading.title, over.title) for over in placed.over):
                 # Nor does a later number go back to what this one does not belong to.
                 placed = replace(placed, over=(), open=())
-            self._headings.append(placed)
+            self._hold(placed)
             seen[heading.style] = heading.value
             if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
                 run = []
+
+    def _read_text(
+        self, line: Line, last: Heading | None, lists: _Lists, *, ends_contents: bool
+    ) -> None:
+        """A line that is no heading: may a heading that nobody marked be missing here?"""
+        numbered = _numbering(line.text, last)
+        if again := lists.goes_on(numbered, last):
+            last = again
+            self._hold(last, line.start)
+        if ends_contents or _may_be_a_chapter(line.text.strip(), numbered, lists.points, last):
+            self._hold(Heading(line.start, "", 0))
+            lists.end()
+        lists.points.add(numbered)
 
     def cut(self, text: str, start: int, end: int) -> list[Piece]:
         """``text[start:end]`` in pieces, each under its headings."""
@@ -238,11 +289,14 @@ def _plain(text: str) -> str:
     return " ".join(_MARKS.sub("", text).split())
 
 
-def _unread(text: str) -> list[int]:
-    """Where the text goes on after each page that has none: before it a heading may be missing."""
+def _unread(text: str, running: Running) -> list[int]:
+    """Where the text goes on after each page that has none: before it a heading may be missing.
+
+    🔴 A page of which only the insurer's name was read has none (2026-12-26).
+    """
     places, at, was_empty = [], 0, False
     for number, page in enumerate(text.split("\f")):
-        is_empty = all(not line.strip() or may_be_page_number(line) for line in page.splitlines())
+        is_empty = running.says_nothing(page)
         if was_empty and not is_empty:
             places.append(at)
         was_empty = is_empty and number > 0
@@ -274,8 +328,8 @@ def _heading(line: Line, last: Heading | None) -> Heading | None:
 
 def _may_be_a_chapter(
     said: str,
-    numbered: tuple[str, tuple[int, ...]],
-    points: set[tuple[str, tuple[int, ...]]],
+    numbered: Number,
+    points: set[Number],
     last: Heading | None,
 ) -> bool:
     """Whether a line the parser did not mark looks like a heading: what comes may be under it."""
@@ -288,7 +342,7 @@ def _may_be_a_chapter(
         return False
     is_short = len(title) <= HEADING and title[-1] not in ".;,"
     # Of any length when it opens a list: "The Company shall not be liable to pay for:".
-    if (is_short or title[-1] == ":") and any(_disagree(title, h.title) for h in last.chain):
+    if (is_short or title[-1] == ":") and any(disagree(title, h.title) for h in last.chain):
         return True
     if is_short and title[0].isupper() and len(title.split()) <= WORDS and _CHAPTER.search(title):
         return True
@@ -308,18 +362,7 @@ def _may_be_a_chapter(
     return any((heading.style, heading.value) == before for heading in (*last.open, last))
 
 
-def _disagree(one: str, other: str) -> bool:
-    """Whether one speaks of what is paid and the other of what is not."""
-    return {_side(one), _side(other)} == {"paid", "not paid"}
-
-
-def _side(title: str) -> str:
-    if _NOT_PAID.search(title):
-        return "not paid"
-    return "paid" if _PAID.search(title) else ""
-
-
-def _numbering(title: str, last: Heading | None) -> tuple[str, tuple[int, ...]]:
+def _numbering(title: str, last: Heading | None) -> Number:
     """How a heading is numbered, and its number: "A." and 1, "ii." and 2, "4.2" and (4, 2)."""
     title = _plain(title)
     if _PART.match(title):

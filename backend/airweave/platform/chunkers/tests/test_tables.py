@@ -112,6 +112,53 @@ def test_a_list_that_goes_on_over_pages_gets_its_names_and_title() -> None:
         assert text.count("\f", 0, page.start) == number
 
 
+def test_a_list_whose_names_stand_at_a_pages_foot_goes_on_overleaf() -> None:
+    """🔴 "KNEE IMMOBILIZER" alone does not say that it is one of the "Items not payable"."""
+    foot = "Good Insurance\n\nUIN: GOOD123\n\nPage {} of 9"
+    rule = "| --- | --- | --- |\n"
+    pages = [f"Words {'ab' * n}" for n in range(3)] + [f"List I – Items not payable\n\n{LIST}"]
+    pages += [f"{_numbered(n, n + 1)}\n{rule}{_numbered(n + 1, n + 9)}" for n in range(1, 40, 9)]
+    text = "\n\n\f\n\n".join(f"{page}\n\n{foot.format(n)}" for n, page in enumerate(pages, 1))
+    said = [piece.text for piece in tables.cut(text) if "City Hospital" in piece.text]
+    assert len(said) == 5 and all(f"List I – Items not payable\n\n{LIST}\n" in one for one in said)
+
+
+RULE = "| --- | --- | --- |"
+ROW_10 = f"| 10 | City Hospital 10 | 410010 |\n{RULE}\n{_numbered(11, 14)}"
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "\n\n",  # a parser parted it on one page
+        "\n|  |  |  |\n|  | **PUNE** |  |\n\n",  # after an empty row and a group
+        "\n\n\f\n\n",
+        "\n\n\f\n\n|  |  | (old wing) |\n" + RULE + "\n",  # the end of a row the page cut
+    ],
+)
+def test_the_next_serial_number_proves_one_table(between: str) -> None:
+    rows = _numbered(10, 14) if RULE in between else ROW_10
+    (*_, last) = tables.cut(f"## Network\n\n{LIST}\n{_numbered(1, 10)}{between}{rows}")
+    assert last.text.startswith(f"## Network\n\n{LIST}\n") and "Hospital 10" in last.text
+
+
+def test_a_group_at_the_top_of_a_page_names_no_columns() -> None:
+    """🔴 "Haemodialysis" stood under "Procedures on the breast" (2026-12-26)."""
+    page = "|  | Procedures on the breast |\n| --- | --- |\n"
+    text = page + "".join(f"| {n} | Procedure number {n} |\n" for n in range(1, 150))
+    text += f"\n\f\n\n| 150 | Dialysis |\n| --- | --- |\n| 151 | Fracture |"
+    said = [piece.text for piece in tables.cut(f"## Day care\n\n{text}")]
+    assert len(said) > 2 and sum("breast" in one for one in said) == 1
+    assert all(one.startswith("## Day care\n\n") for one in said) and "150" in said[-1]
+
+
+def test_two_tables_on_one_page_are_two() -> None:
+    """The same names, and row 1 again; or its next number, and a text of its own between."""
+    first = f"## Pune\n\n{LIST}\n{_numbered(1, 10)}"
+    for second in (f"{LIST}\n{_numbered(1, 5)}", f"## Delhi\n\n{ROW_10}"):
+        assert "Pune" not in tables.cut(f"{first}\n\n{second}")[-1].text
+
+
 def test_a_table_that_repeats_its_names_on_the_next_page_keeps_its_title() -> None:
     pieces = tables.cut(f"## Ward charges\n\n{_table(4)}\n\n\f\n\n{NAMES}\n{_rows(5, 9)}")
     assert pieces[1].text.startswith(f"## Ward charges\n\n{NAMES}\n| Service number 5")

@@ -131,6 +131,18 @@ class Table:
     rows: tuple[Line, ...]
     start: int
     end: int
+    #: The names are those of the table before it, which this one goes on with.
+    goes_on: bool = False
+
+    @property
+    def is_named(self) -> bool:
+        """Whether the first line names columns, and is no row, nor a group alone in its line.
+
+        🔴 A page began with "|  | Procedures on the breast |", and that stood over the dialysis
+        and the fractures of three pages (2026-12-26): one cell names the rows under it at most.
+        """
+        said = [line for line in self.names if not line.is_rule]
+        return not said[0].is_data and not (len(said) == 1 and said[0].is_alone)
 
     @property
     def columns(self) -> int:
@@ -184,7 +196,8 @@ def cut(text: str) -> list[Piece]:
         if at < lead_at:
             pieces.append(Piece(text[at:lead_at], at, lead_at, is_table=False))
         lead = text[lead_at : table.start]
-        title = _title(lead, running) or title
+        # A page's head is a title where nothing better is known: it may be one, on many pages.
+        title = _title(lead, running) or title or _title(lead)
         following = found[number + 1].start if number + 1 < len(found) else None
         end = _note_end(text, table.end, following)
         above = lead.strip().replace("\r", "")
@@ -272,21 +285,28 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
 
 
 def _goes_on(before: Table, table: Table, between: str, running: Running) -> bool:
-    """Whether this is the table of the page before: its names again, or its next serial number.
+    """Whether this is the table before it: its names over the page, or its next serial number.
 
     🔴 A first line that only looked like the rows before it was "Age | 25 | 35", the names of a
     premium chart (review, 2026-12-26). Without one of the two proofs nothing is carried.
     """
     if before.names[0].is_data:  # it had no names itself
         return False
-    if between.count("\f") != 1 or table.columns != before.columns:
+    pages = between.count("\f")
+    if pages > 1 or table.columns != before.columns or not running.says_nothing(between):
         return False
-    if not running.says_nothing(between):
-        return False
-    if before.says_names and table.says_names == before.says_names:
+    # On one page a parser parts a table too: there its next serial number is the only proof.
+    if pages and before.says_names and table.says_names == before.says_names:
         return True
-    last = next((row.serial for row in reversed(before.rows) if not row.is_alone), None)
-    return last is not None and table.names[0].serial == last + 1
+    # Names at the foot of a page and no row under them: row 1 comes overleaf.
+    first = None if before.rows else 0
+    said = (row for row in reversed(before.rows) if any(row.cells) and not row.is_alone)
+    last = next((row.serial for row in said), first)
+    if last is None:
+        return False
+    # The end of a row that the page cut ("|  |  | is payable |"), or a group: row 196 is under it.
+    first = table.rows[0] if table.names[0].is_alone and table.rows else table.names[0]
+    return first.serial == last + 1
 
 
 def _named(table: Table, before: Table) -> Table:
@@ -294,7 +314,7 @@ def _named(table: Table, before: Table) -> Table:
     if table.says_names == before.says_names:
         return table
     rows = tuple(line for line in table.names if not line.is_rule) + table.rows
-    return Table(before.names, rows, table.start, table.end)
+    return Table(before.names, rows, table.start, table.end, goes_on=True)
 
 
 def _note_end(text: str, start: int, following: int | None) -> int:
@@ -312,12 +332,12 @@ def _note_end(text: str, start: int, following: int | None) -> int:
     return end if 0 < len(text[start:end].strip()) <= BESIDE else start
 
 
-def _title(lead: str, running: Running) -> str:
+def _title(lead: str, running: Running | None = None) -> str:
     """The last block over the table, when it is short enough to be its title."""
     block: list[str] = []
     for line in reversed(lead.splitlines()):
         said = line.strip()
-        if not running.says_nothing(said):
+        if not (running.says_nothing(said) if running else may_be_page_number(said) or not said):
             block.append(said)
         elif block:
             break
@@ -350,9 +370,10 @@ def _pieces(table: Table, lead: str, title: str, note: str, group: Line | None) 
     names = "\n".join(line.text for line in table.names) + "\n"
     over = f"{title}\n\n{names}" if title else names
     rows = table.rows
-    if len(over) > PIECE // 2 or table.names[0].is_data:
+    if len(over) > PIECE // 2 or not table.is_named:
         # Names longer than the rows they name are not repeated, nor a row that stands for names.
-        over, rows = f"{title}\n\n" if title else "", (*table.names, *table.rows)
+        over = f"{title}\n\n" if title else ""
+        rows = table.rows if table.goes_on else (*table.names, *table.rows)
     room = PIECE - (len(note) + 2 if note else 0)
 
     def opened(under: Line | None) -> _Open:

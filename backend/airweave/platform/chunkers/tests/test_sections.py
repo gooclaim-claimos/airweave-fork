@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from airweave.platform.chunkers import sections
+from airweave.platform.chunkers import paid, sections
 from airweave.platform.chunkers.document import _by_form
 from airweave.platform.chunkers.pages import Running
 
@@ -318,6 +318,46 @@ def test_a_running_line_is_at_the_edge_of_nearly_every_page() -> None:
     assert "## ICU charges" not in in_turn and not Running("\f".join(["a\nb"] * 5)).is_number(0)
 
 
+def _pages(heads: list[str], *said: str) -> str:
+    """A page for each head, a text of its own on each."""
+    texts = [*said, *(f"Text {n}." for n in range(len(said), len(heads)))]
+    return "\n\n\f\n\n".join(f"{head}\n\n{text}" for head, text in zip(heads, texts, strict=True))
+
+
+def test_a_head_that_a_parser_marks_in_three_ways_is_one_head() -> None:
+    """🔴 An insurer's name was a chapter: "War" stood under it, and no longer under EXCLUSIONS."""
+    name = "Good General Insurance Limited"
+    heads = [f"## {name}", name, f"### {name}", f"**{name}**", f"# <u>{name}</u>"] * 2
+    clauses = [f"**{n}.** War {n}. {SAY * 9}" for n in range(1, 10)]
+    for piece in _pieces(_pages(heads, "# A. TERMS\n\n## I. Usual\n\nx", *["y"] * 9))[1:]:
+        assert name not in piece.text.split("\n")[0]
+    said = _pieces(_pages(heads, "# D. EXCLUSIONS\n\n## I. Usual", *clauses))
+    assert len(said) > 4 and all("D. EXCLUSIONS" in piece.text for piece in said)
+
+
+def test_a_part_of_a_document_has_a_head_of_its_own() -> None:
+    """The pages next to a page tell it, not all of a long document."""
+    running = Running(_pages([f"Words {'ab' * n}" for n in range(9)] + ["Good Hospital"] * 5))
+    assert "Good Hospital" in running and "Words ab" not in running
+
+
+@pytest.mark.parametrize("head", ["## Room charges", "EXCLUSIONS", "What is covered"])
+def test_what_may_be_a_chapter_is_not_taken_for_a_head(head: str) -> None:
+    """🔴 The name of a chapter over each of its pages: without it an exclusion says nothing."""
+    assert head not in Running(_pages([f"Words {'ab' * n}" for n in range(9)] + [head] * 6))
+
+
+def test_a_list_that_a_heading_cut_goes_on_where_it_was() -> None:
+    """🔴 "7.3 War" stood under "(i) Any sterilization", a point of 7.2."""
+    text = (
+        f"# 6 COVER\n\n6.1 Beds. {SAY * 9}\n\n# 7 EXCLUSIONS\n\n7.1 Tests. {SAY * 9}\n\n7.2 Infertility. {SAY * 9}"
+        f"\n\n**(i)** Any sterilization {SAY * 9}\n\n7.3 War. {SAY * 9}\n\n**a)** Gas {SAY * 9}\n\n7.4 Abroad. {SAY * 9}"
+    )
+    outline = sections.Outline(text)
+    for said in ("7.3 War", "7.4 Abroad"):
+        assert [h.title for h in outline.at(text.index(said))] == ["7 EXCLUSIONS"]
+
+
 PAID = ("Benefits", "What is covered", "Coverage", "Section B: Benefits", "Optional Covers", "क्या कवर है")
 NOT_PAID = ("Exclusions", "What is not covered", "What we do not pay", "Items not payable", "General Exceptions", "What is not insured", "अपवर्जन", "क्या कवर नहीं है", "Kya cover nahi hai", "The Company shall not be liable to make any payment under this Policy in respect of:")
 WRITTEN = ("# {}", "## {}", "### {}", "**{}**", "{}", "{}:", "| {} |  |\n| --- | --- |", "| {0} | {0} |\n| --- | --- |", "## <u>{}</u>")
@@ -342,16 +382,28 @@ def _policy(pick: random.Random) -> str:
     return "\n\n".join(said)
 
 
-def test_what_is_paid_and_what_is_not_never_stand_under_each_other() -> None:
+NAMES = ("Good General Insurance Limited", "Good Health Cover", "Exclusive Insurance")
+
+
+def _headed(text: str, pick: random.Random) -> str:
+    """With the name of an insurer or a product over each page, marked now so and now so."""
+    marks = ("# {}", "## {}", "{}", "**{}**")
+    name = pick.choice(NAMES)
+    return "\f".join(f"\n{pick.choice(marks).format(name)}\n\n{page}" for page in text.split("\f"))
+
+
+@pytest.mark.parametrize("has_heads", [False, True])
+def test_what_is_paid_and_what_is_not_never_stand_under_each_other(has_heads: bool) -> None:
     """🔴 The worst fault there is: an exclusion read as a cover. Before the guard, about one in 13 of such policies had it."""
     pick, named = random.Random(560), 0
     for _ in range(1500):
         text = _policy(pick)
+        text = _headed(text, pick) if has_heads else text
         outline = sections.Outline(text)
         for piece in outline.cut(text, 0, len(text)):
             chain = outline.at(piece.start)
             over = [h.title for h in chain if h.start < piece.start]
-            sides = {sections._side(title) for title in over} - {""}
+            sides = {paid.side(title) for title in over if title not in NAMES} - {""}
             named += bool(sides)
             for side in re.findall("<(paid|none)>", piece.text):
                 assert sides <= {"paid" if side == "paid" else "not paid"}, (over, text)
