@@ -70,13 +70,14 @@ Every API request sets the gateway tenant to the request's organization
    the headings a piece stands under are written over it ("D. EXCLUSIONS › II. SPECIFIC EXCLUSIONS"), only where the numbering proves
    them; what is paid and what is not never stand under each other. Page numbers and running heads are taken out: a head is told by the pages next to it, whatever marks the reader gave it (`pages.py`). A document with fewer than three headings goes to the semantic chunker (about
    512 tokens a piece). A table written as HTML is not seen.
-   What the upload says of a file (its name, its description) is not put into its text.
+   What an upload says of a file (its name, its description) is not put into its text; other connectors' files still begin with it.
 7. What a piece is found by (`domains/sync_pipeline/search_context.py`): the file's name, its description and what the document opens
    with go before the piece's own words, in ONE field, `search_text`: an insurer's name then counts the same for a clause that does
    not say it. A piece that is not in Latin letters also gets one line in English, written through the gateway (task
    `knowledge.describe`, off until `DESCRIBE_GATEWAY_MODEL` is set). It is searched and embedded with these and never returned: an
    answer quotes `textual_representation`, the document's own words. A hit has `document_opening`, for a file's name often does not
-   say whose policy it is. If no line can be had, the piece is kept without one and the log has an error.
+   say whose policy it is. If no line can be had, the piece is kept without one and the log has an error ([07](07-operations.md)). Hindi
+   in Latin letters gets none. The relevance gate is shown the name and the opening with each passage.
 8. Embedding through `OPENAI_BASE_URL`, write to Vespa with
    `data_sources_system_metadata_page_start` / `_page_end`.
 

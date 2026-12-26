@@ -26,7 +26,7 @@ Source: `gooclaim-mcp-server/services/datasources/.../client.py`.
 | Method & path | Purpose |
 |---|---|
 | `GET /collections` | The tenant's collections plus Public ones; the MCP reads `audience` to decide which libraries a caller may search |
-| `POST /collections/{readable_id}/search/classic` | Body `{"query": str, "limit": int}`. Results carry `data_sources_system_metadata` (with `page_start` / `page_end`), `textual_representation`, `entity_id`, `name`, `web_url`. May return no results |
+| `POST /collections/{readable_id}/search/classic` | Body `{"query": str, "limit": int}`. Results carry `data_sources_system_metadata` (with `page_start` / `page_end`, and `document_opening`: what the document opens with), `textual_representation`, `entity_id`, `name`, `web_url`. May return no results |
 | `POST /collections/{readable_id}/search/browse` | Browse a collection |
 | `GET /entities/{entity_id}/content` | `{entity_id, schema, fields}` for one chunk. 404 unless the chunk is in a collection the caller may read |
 | `GET /entities/{entity_id}/original` | Original file of a native upload, read from the caller's own bucket; `Cache-Control: no-store`, `nosniff`. 404 for other sources or a missing file |

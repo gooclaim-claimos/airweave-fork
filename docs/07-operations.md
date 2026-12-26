@@ -75,5 +75,7 @@ library keeps the text of the old one. To have every document of one library rea
 - It costs what the first reading cost: OCR for each page that needs it, and the embeddings. Each document
   counts once more in the organization's usage.
 - A document that was given up with pages missing is replaced only by a whole reading.
+- A piece in another script that got no English line (an error in the log, `[SearchLines]`) stays without one: the next sync sees
+  the same file and leaves it. Read the library again when the gateway is back.
 - Not `skip_hash_comparison`: that one writes beside what is there. Where the new text has fewer pieces, the old
   text's last pieces go on answering.

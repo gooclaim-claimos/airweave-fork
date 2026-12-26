@@ -408,7 +408,7 @@ class Agent:
             rerank_start = time.monotonic()
             reranked = await self._reranker.rerank(
                 query=request.query,
-                documents=[r.textual_representation for r in collected_results],
+                documents=[r.under_its_document() for r in collected_results],
             )
             rerank_duration = int((time.monotonic() - rerank_start) * 1000)
 

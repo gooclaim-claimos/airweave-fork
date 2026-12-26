@@ -65,6 +65,8 @@ class SearchSystemMetadata(BaseModel):
                 f"- Original Entity ID: {self.original_entity_id}",
             ]
         )
+        if self.document_opening:
+            lines.append(f"- Document opens with: {self.document_opening}")
         return "\n".join(lines)
 
 
@@ -93,6 +95,13 @@ class SearchAccessControl(BaseModel):
 
 class SearchResult(BaseModel):
     """Search result."""
+
+    def under_its_document(self) -> str:
+        """Gooclaim: the text for a grader: "War, 19." does not say whose policy it is."""
+        opening = self.data_sources_system_metadata.document_opening
+        if not opening:
+            return self.textual_representation
+        return f"[Document: {self.name} · {opening}]\n\n{self.textual_representation}"
 
     entity_id: str = Field(..., description="Original entity ID.")
     name: str = Field(..., description="Entity display name.")

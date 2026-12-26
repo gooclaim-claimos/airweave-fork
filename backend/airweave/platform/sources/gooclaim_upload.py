@@ -220,7 +220,8 @@ class GooclaimUploadSource(BaseSource):
             entity = GooclaimUploadFileEntity(
                 upload_id=sidecar.get("upload_id", entry.stem),
                 file_name=sidecar.get("file_name", entry.name),
-                description=sidecar.get("description"),
+                # one line: it is written over the text, whose start a blank line marks
+                description=" ".join((sidecar.get("description") or "").split()) or None,
                 uploaded_at=_parse_iso(sidecar.get("uploaded_at"))
                 or datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
                 uploaded_by=sidecar.get("uploaded_by"),

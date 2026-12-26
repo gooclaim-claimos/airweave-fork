@@ -66,6 +66,9 @@ Give every passage exactly one grade:
 1 = same subject, but nothing that helps answer THIS question.
 0 = unrelated, or only names, titles, file names or metadata with no substance.
 
+A passage may begin with "[Document: …]": which document it is from. When the question names an \
+insurer, a hospital or a product, a passage from another one's document is 1 at most.
+
 Judge only from the passage text, never from what you know. The question may be in \
 English, Hindi or Hinglish and the passages in another language: judge meaning, not \
 shared words. Answer with an object mapping every passage number you were given to its \

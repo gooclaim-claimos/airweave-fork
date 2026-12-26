@@ -15,14 +15,14 @@ import json
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from airweave.domains.converters.protocols import ConverterRegistryProtocol
-from airweave.domains.embedders.exceptions import EmbedderProviderError
+from airweave.domains.embedders.exceptions import EmbedderInputError, EmbedderProviderError
 from airweave.domains.embedders.protocols import DenseEmbedderProtocol, SparseEmbedderProtocol
 from airweave.domains.ocr.pages import pages_of, without_breaks
 from airweave.domains.sync_pipeline import search_context
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError, SyncFailureError
 from airweave.domains.sync_pipeline.pipeline.text_builder import TextualRepresentationBuilder
 from airweave.domains.sync_pipeline.processors.utils import filter_empty_representations
-from airweave.domains.sync_pipeline.search_context import SearchLines, found_by, is_not_latin
+from airweave.domains.sync_pipeline.search_context import SearchLines, embedded_by, is_not_latin
 from airweave.platform.entities._base import BaseEntity, CodeFileEntity
 
 if TYPE_CHECKING:
@@ -78,7 +78,11 @@ class ChunkEmbedProcessor:
             entity.textual_representation = None
 
         # Gooclaim: what a piece is found by, beside its own words
-        await self._add_english_lines(chunk_entities)
+        runtime.long_conversions += 1  # it may take minutes, and is no stalled sync
+        try:
+            await self._add_english_lines(chunk_entities)
+        finally:
+            runtime.long_conversions -= 1
 
         # Step 5: Embed chunks (may remove entities that fail embedding)
         chunk_entities = await self._embed_entities(chunk_entities, sync_context)
@@ -330,7 +334,7 @@ class ChunkEmbedProcessor:
                 raise EntityProcessingError(
                     f"[ChunkEmbedProcessor] ChunkEntity {e.entity_id} has no textual_representation"
                 )
-            dense_texts.append(found_by(e))
+            dense_texts.append(embedded_by(e))
 
         entity_ids = [e.entity_id for e in chunk_entities]
         sync_context.logger.info(
@@ -342,8 +346,9 @@ class ChunkEmbedProcessor:
         try:
             results = await self._dense_embedder.embed_many(dense_texts)
             return results, chunk_entities
-        except EmbedderProviderError as e:
-            if e.retryable:
+        except (EmbedderInputError, EmbedderProviderError) as e:
+            # Gooclaim: a text it cannot take leaves that piece out, not the whole library
+            if getattr(e, "retryable", False):
                 raise
             sync_context.logger.warning(
                 "[ChunkEmbedProcessor] Batch dense embedding failed (non-retryable), "
@@ -374,7 +379,7 @@ class ChunkEmbedProcessor:
 
         for entity in chunk_entities:
             try:
-                results = await self._dense_embedder.embed_many([found_by(entity)])
+                results = await self._dense_embedder.embed_many([embedded_by(entity)])
                 successful_results.append(results[0])
                 successful_entities.append(entity)
             except Exception as exc:

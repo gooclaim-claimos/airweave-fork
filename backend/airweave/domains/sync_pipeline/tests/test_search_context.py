@@ -1,11 +1,14 @@
 """Gooclaim (T560): a piece is found by its document's name, its opening and an English line."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from airweave.domains.embedders.exceptions import EmbedderInputError
+from airweave.domains.search.types.results import SearchResult, SearchSystemMetadata
 from airweave.domains.sync_pipeline import search_context as sc
 from airweave.domains.sync_pipeline.processors.chunk_embed import ChunkEmbedProcessor
 from airweave.platform.destinations.vespa.transformer import EntityTransformer
@@ -24,6 +27,9 @@ LINE = "War losses are not paid by the company; at most 45 days."
         ("आरोग्य नीति.pdf", "आरोग्य नीति"),
         ("a" * 400 + ".pdf", "a" * sc.NAME),
         ("circular", "circular"),
+        ("Policy No.1234", "Policy No.1234"),
+        ("Circular 20.02.2013", "Circular 20.02.2013"),
+        ("policies/2025/a_b.PDF", "policies 2025 a b"),
     ],
 )
 def test_the_words_of_a_file_name(file_name: str, words: str) -> None:
@@ -41,6 +47,10 @@ def test_the_words_of_a_file_name(file_name: str, words: str) -> None:
         ("[Good Insurer](https://x.y)\n\n---\n\n### आरोग्य नीति", "Good Insurer · आरोग्य नीति"),
         ("word " * 200, ("word " * 200)[: sc.OPENING].strip()),
         ("", ""),
+        (
+            "![logo](a.png)\n<!-- image -->\n<table>\nwww.good.in\nhttps://x.y/z\n# योजना\nRules",
+            "योजना · Rules",
+        ),
     ],
 )
 def test_what_a_document_opens_with(text: str, opening: str) -> None:
@@ -184,6 +194,7 @@ async def test_lines_come_back_in_order_and_the_task_is_asked_for_by_name() -> N
         ((httpx.Response(200, json={"choices": []}), _said(1)), 2, "line 0"),
         ((httpx.Response(500),), 3, ""),
         ((httpx.Response(403),), 1, ""),  # the key has not the task: refused each time
+        ((httpx.Response(400),), 1, ""),
         ((_said(0, **{"0": HINDI}),), 1, ""),  # no English: it would find nothing
         ((_said(0, **{"0": 7}),), 1, ""),
         ((_said(0, **{"0": "x" * 900}),), 1, "x" * sc.LINE),
@@ -195,6 +206,113 @@ async def test_a_document_is_kept_whatever_the_gateway_does(
     lines, seen = _gateway(*replies)
     assert await lines.of([HINDI]) == [wanted]
     assert len(seen) == calls
+
+
+async def test_no_more_is_asked_of_a_gateway_that_refuses_or_is_away() -> None:
+    """🔴 A sync waited over 20 minutes for lines that did not come, and was killed (review)."""
+    lines, seen = _gateway(httpx.Response(403))
+    assert await lines.of([HINDI] * 800) == [""] * 800 and len(seen) == 1
+    lines, seen = _gateway(httpx.ConnectError("x"))
+    assert await lines.of([HINDI] * 800) == [""] * 800
+    assert len(seen) <= (lines.FAILED + lines.AT_ONCE) * lines.TRIES
+
+
+async def test_one_passage_that_is_refused_does_not_take_the_lines_of_the_others() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        said = json.loads(request.content)["messages"][1]["content"]
+        return httpx.Response(400) if "BAD" in said else _said(said.count("["))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    lines = sc.SearchLines("http://gw", "k", http_client=client, wait=0)
+    assert await lines.of([HINDI, "BAD", HINDI]) == ["line 0", "", "line 0"]
+
+
+async def test_the_lines_may_take_long_and_not_forever() -> None:
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return _said(1)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(slow))
+    lines = sc.SearchLines("http://gw", "k", http_client=client, wait=0)
+    lines.WITHIN = 0.05
+    assert await lines.of([HINDI]) == [""]
+
+
+@pytest.mark.parametrize("text", ["word of a sentence with no end " * 3_000, HINDI * 900])
+async def test_no_piece_is_longer_than_an_embedder_takes(text: str) -> None:
+    """🔴 The longest piece and a name before it: refused, and the whole library's sync with it."""
+    piece = _upload(text)
+    sc.add_to(piece)
+    given = sc.embedded_by(piece)
+    count = len(sc.get_tokenizer("cl100k_base").encoding.encode(given, allowed_special="all"))
+    assert sc.EMBEDDED - 100 < count <= 8_192 and given.startswith("go digit\n")
+
+
+async def test_a_text_the_embedder_refuses_leaves_out_that_piece_only() -> None:
+    class Embedder:
+        async def embed_many(self, texts: list[str]) -> list[str]:
+            if any("BAD" in text for text in texts):
+                raise EmbedderInputError("too long")
+            return texts
+
+    processor = ChunkEmbedProcessor(None, Embedder(), None)  # type: ignore[arg-type]
+    log = SimpleNamespace(**{name: lambda *_a: None for name in ("info", "warning", "error")})
+    pieces = [_upload("good"), _upload("BAD"), _upload("good too")]
+    _, kept = await processor._dense_embed_with_fallback(pieces, SimpleNamespace(logger=log))  # type: ignore[arg-type]
+    assert kept == [pieces[0], pieces[2]]
+
+
+@pytest.mark.parametrize("text", ["\f \f", "12", ""])
+async def test_a_file_of_which_nothing_was_read_is_still_there_by_its_name(text: str) -> None:
+    pieces = await _pieces(text)
+    assert pieces and "go-digit.pdf" in pieces[0].textual_representation
+
+
+async def test_a_heading_that_says_content_is_the_documents_own() -> None:
+    (piece,) = await _pieces("Rules\n\n# Content\n\nof the plan")
+    assert piece.textual_representation == "Rules\n\n# Content\n\nof the plan"
+
+
+async def test_the_lines_are_no_stalled_sync() -> None:
+    runtime = SimpleNamespace(long_conversions=0)
+    seen: list[int] = []
+
+    class Lines(_Lines):
+        async def of(self, passages: list[str]) -> list[str]:
+            seen.append(runtime.long_conversions)
+            return await super().of(passages)
+
+    entity = _upload(HINDI)
+    builder = SimpleNamespace(build_for_batch=lambda entities, *_a: asyncio.sleep(0, entities))
+    embedder = SimpleNamespace(
+        dimensions=1,
+        embed_many=lambda texts: asyncio.sleep(0, [SimpleNamespace(vector=[0.1]) for _ in texts]),
+    )
+    processor = ChunkEmbedProcessor(None, embedder, embedder, search_lines=Lines())  # type: ignore[arg-type]
+    processor._text_builder = builder  # type: ignore[assignment]
+    log = SimpleNamespace(**{n: lambda *_a: None for n in ("debug", "info", "warning", "error")})
+    try:
+        await processor.process([entity], SimpleNamespace(logger=log), runtime)  # type: ignore[arg-type]
+    except Exception:  # what the stand-in embedder lacks comes after the lines
+        pass
+    assert seen == [1] and runtime.long_conversions == 0
+
+
+def test_the_grader_sees_whose_document_a_passage_is_from() -> None:
+    metadata = SearchSystemMetadata(
+        source_name="u",
+        entity_type="f",
+        chunk_index=0,
+        original_entity_id="d",
+        document_opening="Good Insurer",
+    )
+    result = SearchResult.model_construct(
+        name="a.pdf", textual_representation="War, 19.", data_sources_system_metadata=metadata
+    )
+    assert result.under_its_document() == "[Document: a.pdf · Good Insurer]\n\nWar, 19."
+    assert "Good Insurer" in metadata.to_md()
+    metadata.document_opening = None
+    assert result.under_its_document() == "War, 19."
 
 
 def test_it_is_off_until_the_key_has_the_task(monkeypatch: pytest.MonkeyPatch) -> None:

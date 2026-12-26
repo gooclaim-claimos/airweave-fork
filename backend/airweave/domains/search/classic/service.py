@@ -176,7 +176,7 @@ class ClassicSearchService(ClassicSearchServiceProtocol):
 
         # 6. Optional rerank
         if self._reranker and results.results:
-            documents = [r.textual_representation for r in results.results]
+            documents = [r.under_its_document() for r in results.results]
             reranked = await self._reranker.rerank(
                 query=request.query,
                 documents=documents,

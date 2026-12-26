@@ -61,7 +61,7 @@ class SemanticChunker(BaseChunker):
     FILTER_TOLERANCE = 0.2  # Filter boundary detection tolerance
 
     # Sentence splitting delimiters
-    SENTENCE_DELIMITERS = [". ", "! ", "? ", "\n"]
+    SENTENCE_DELIMITERS = [". ", "! ", "? ", "।", "॥", "\n"]  # Gooclaim: and the danda
     INCLUDE_DELIMITER = "prev"  # Include delimiter with previous sentence
 
     # Tokenizer for accurate OpenAI token counting
