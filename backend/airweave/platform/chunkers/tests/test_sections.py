@@ -1,0 +1,199 @@
+"""A piece of a policy says what it stands under (Gooclaim, T560). The policies here are made up."""
+
+from __future__ import annotations
+
+import pytest
+
+from airweave.platform.chunkers import sections
+from airweave.platform.chunkers.document import _by_form
+from airweave.platform.chunkers.pages import Running
+
+SAY = "The company pays the costs of this treatment up to the limit in the schedule. "
+
+
+def _pieces(text: str) -> list[sections.Piece]:
+    return sections.Outline(text).cut(text, 0, len(text))
+
+
+def _with(text: str, words: str) -> str:
+    """The one piece that holds these words."""
+    (found,) = [p.text for p in _pieces(text) if words in p.text]
+    return found
+
+
+POLICY = f"""# C. BENEFITS
+
+## I. COVERAGE
+
+## 1. Hospital stay
+
+{SAY * 14}
+
+## 2. Ambulance
+
+{SAY * 14}
+
+# D. EXCLUSIONS
+
+The company pays nothing for:
+
+## I. STANDARD EXCLUSIONS
+
+## 1. Waiting period
+
+{SAY * 14}
+
+## i. 24 months
+
+{SAY * 14}Hernia
+
+## 2. Diving
+
+{SAY * 14}Scuba
+
+# II. SPECIFIC EXCLUSIONS
+
+**3.** War and invasion. {SAY * 14}
+"""
+
+
+def test_every_piece_says_what_it_stands_under() -> None:
+    """🔴 "War and invasion" alone could be read as a cover."""
+    assert _with(POLICY, "War and").startswith("D. EXCLUSIONS\n\n# II. SPECIFIC EXCLUSIONS\n\n**3.")
+    assert _with(POLICY, "Scuba").startswith("D. EXCLUSIONS › I. STANDARD EXCLUSIONS\n\n## 2. Div")
+    under = "D. EXCLUSIONS › I. STANDARD EXCLUSIONS › 1. Waiting period\n\n## i. 24 months"
+    assert _with(POLICY, "Hernia").startswith(under)
+    assert _with(POLICY, "## 2. Ambulance").startswith("C. BENEFITS › I. COVERAGE\n\n")
+
+
+def test_a_clause_is_not_cut_from_its_points_while_it_fits() -> None:
+    text = f"# A. ONE\n\n## 1. Cancel\n\n**A. By you** in 7 days.\n\n**B. By us** in 15 days.\n\n## 2. X\n\n{SAY * 20}"
+    piece = _with(text, "By you")
+    assert "1. Cancel" in piece and "By us" in piece
+
+
+def test_small_neighbours_are_joined_and_only_under_one_heading() -> None:
+    text = "# A. WORDS\n\n" + "\n\n".join(f"## {n}. Word {n}\n\nIt means {n}." for n in range(1, 99))
+    text += "\n\n# B. MORE\n\n" + "\n\n".join(f"## {n}. Thing {n}\n\nIs {n}." for n in range(1, 99))
+    pieces = _pieces(text)
+    assert 3 < len(pieces) < 20
+    assert all(len(p.text) <= sections.JOINED + 50 for p in pieces)
+    assert not any("Word" in p.text and "Thing" in p.text for p in pieces)
+
+
+def test_a_question_stays_with_its_answer() -> None:
+    text = "# FAQ\n\n" + "\n\n".join(f"## {n}) What is {n}?\n\n{SAY * 7}So {n}." for n in range(1, 9))
+    for n in range(1, 9):
+        piece = _with(text, f"So {n}.")
+        assert f"What is {n}?" in piece and piece.startswith("FAQ\n\n")
+
+
+def test_a_long_clause_has_its_own_heading_on_every_part() -> None:
+    points = "\n".join(f"{n}. {SAY}" for n in range(1, 90))
+    text = f"# D. EXCLUSIONS\n\n## 1. Not paid\n\n{points}\n\n## 2. More\n\nx\n\n## 3. Y\n\ny"
+    pieces = [p.text for p in _pieces(text) if SAY in p.text]
+    assert len(pieces) > 3
+    assert all(p.startswith("D. EXCLUSIONS › 1. Not paid\n\n") for p in pieces[1:])
+    assert all(len(p) <= sections.PIECE for p in pieces)
+    assert "".join(pieces).count(SAY.strip()) == 89
+
+
+HEAD = f"# D. EXCLUSIONS\n\n## 1. War\n\n{SAY * 9}\n\n## 2. Diving\n\n{SAY * 9}\n\n"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        f"## b. Papers to send\n\n{SAY * 9}Mine",  # its "a." and the chapter were not read
+        f"## 1. Hospital stay\n\n{SAY * 9}Mine",  # a new chapter, its heading not read
+        f"## 7.3 Hospital stay\n\n{SAY * 9}Mine",
+        f"# Covers\n\n{SAY * 9}Mine",
+        f"\n\f\n\n\f\n{SAY * 9}Mine",  # a page with nothing on it
+        f"\n\f\n7\n\f\n## 3. Hospital stay\n\n{SAY * 9}Mine",
+        f"## Annexure B\n\n{SAY * 9}Mine",
+    ],
+)
+def test_nothing_is_written_over_what_may_not_stand_there(after: str) -> None:
+    piece = _with(HEAD + after, "Mine")
+    assert "EXCLUSIONS" not in piece and "Diving" not in piece
+
+
+def test_numbers_that_run_on_through_the_chapters() -> None:
+    text = f"# I. ONE\n\n## 1. A\n\n{SAY * 9}\n\n## 2. B\n\n{SAY * 9}\n\n# II. TWO\n\n## 3. C\n\n{SAY * 9}Mine"
+    assert _with(text, "Mine").startswith("# II. TWO\n\n## 3. C")
+
+
+def test_a_number_with_parts_stands_under_its_own() -> None:
+    text = f"# 4. LIMITS\n\n{SAY * 9}\n\n## 4.1 Room\n\n{SAY * 9}\n\n## 4.2 ICU\n\n{SAY * 9}Mine"
+    assert _with(text, "Mine").startswith("4. LIMITS\n\n## 4.2 ICU")
+
+
+def test_the_letter_i_after_h_is_no_roman_one() -> None:
+    names = "abcdefghij"
+    text = "# 1. LIST\n\n" + "\n\n".join(f"## {n}. Point\n\n{SAY * 9}{n}{n}" for n in names)
+    assert _with(text, "ii").startswith("1. LIST\n\n## i. Point")
+
+
+def test_the_heads_and_feet_of_pages_do_not_cut_a_clause() -> None:
+    """🔴 "24 Months waiting period" stood at the foot of a page, its illnesses on the next."""
+    foot = "**Policy Wording (UIN 77) Page {} of 4**"
+    head = "\n\f\n## Good Insurance Limited\n\n"
+    page = head.join(
+        [
+            f"## Good Insurance Limited\n\n# D. EXCLUSIONS\n\n{SAY * 20}\n\n{foot.format(1)}",
+            f"## 1. A\n\n{SAY * 18}\n\n## 2. 24 months\n\n{foot.format(2)}",
+            f"1. Hernia\n2. Gout\n\n## 3. C\n\n{SAY * 9}\n\n{foot.format(3)}",
+            f"{SAY * 3}\n\n{foot.format(4)}",
+        ]
+    )
+    piece = _with(page, "Hernia")
+    assert "## 2. 24 months\n" in piece and "Page 2" not in piece
+    every = "\n".join(p.text for p in _pieces(page))
+    assert every.count("UIN 77") == 1  # kept once: it holds the product's number
+
+
+def test_places_are_true_and_nothing_is_lost() -> None:
+    text = f"Before.\n\n{POLICY}\n\f\n{POLICY}"
+    pieces = _pieces(text)
+    kept = "\n".join(p.text for p in pieces)
+    for line in filter(str.strip, text.replace("\f", "\n").split("\n")):
+        words = line.strip("# *")
+        assert words[:60] in kept, line
+    for piece in pieces:
+        assert text[piece.start : piece.end].split("\n")[0] in piece.text
+    assert [p.start for p in pieces] == sorted(p.start for p in pieces)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "Only words. " * 300, "**Note:** words.\n\n**To:** you", "# One\n\nwords"]
+)
+def test_a_text_without_headings_is_left_to_the_other_chunker(text: str) -> None:
+    assert not any(part.is_cut for part in _by_form(text))
+
+
+def test_a_clause_of_one_line_is_not_lost() -> None:
+    """As a heading alone it is written over its points; with no points it is a clause."""
+    text = f"# D. EXCLUSIONS\n\n{SAY * 20}\n\n**1.** War and riot\n\n## i. Points\n\n{SAY * 20}Mine"
+    assert _with(text, "Mine").startswith("D. EXCLUSIONS › 1. War and riot\n\n## i. Points")
+    text = f"# D. EXCLUSIONS\n\n{SAY * 20}\n\n**1.** War and riot\n\n# E. TERMS\n\n{SAY * 20}"
+    assert _with(text, "War and riot").startswith("D. EXCLUSIONS\n\n")
+
+
+def test_a_section_goes_on_after_a_table() -> None:
+    table = "| Item | Rate |\n| --- | --- |\n" + "\n".join(f"| Bed {n} | {n} |" for n in range(9))
+    text = f"{HEAD}\n\n{SAY * 9}\n\n{table}\n\n{SAY * 9}Mine"
+    (after,) = [part.text for part in _by_form(text) if "Mine" in part.text]
+    assert after.startswith("D. EXCLUSIONS › 2. Diving\n\n")
+
+
+def test_what_builds_the_text_is_no_heading_of_it() -> None:
+    text = f"# Metadata\n\n**Name**: a.pdf\n\n# Content\n\n{POLICY}"
+    assert not any("Content ›" in p.text or "Metadata ›" in p.text for p in _pieces(text))
+
+
+def test_a_running_line_is_at_the_edge_of_nearly_every_page() -> None:
+    pages = [f"Good Hospital\n\nWords {'abcdef'[n]}\n\nPage {n + 1} of 6" for n in range(6)]
+    running = Running("\f".join(pages))
+    assert "Good Hospital" in running and "Page 9 of 9" in running and "Words a" not in running
+    in_turn = Running("\f".join(["## ICU charges\nx", "## OPD charges\ny"] * 4))
+    assert "## ICU charges" not in in_turn

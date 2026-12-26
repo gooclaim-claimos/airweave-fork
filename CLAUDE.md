@@ -34,6 +34,7 @@ backend/airweave/            FastAPI app (Python 3.13, Poetry)
   domains/converters/pdf_at_reader.py   the converter that uses it
   domains/ocr/pages.py       page boundaries -> chunk page_start/page_end
   platform/chunkers/tables.py   a table cut between its rows, its column names on every piece (T560)
+  platform/chunkers/sections.py text cut at headings and clauses, the headings over it on every piece
   platform/sources/gooclaim_upload.py, s3.py   Gooclaim connectors
   domains/temporal/worker/   Temporal worker (python -m airweave.domains.temporal.worker)
 backend/alembic/versions/    0000 upstream baseline + 0001-0004 Gooclaim (run on backend start)

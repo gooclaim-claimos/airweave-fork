@@ -27,9 +27,10 @@ its outer bars. Such a table goes to the semantic chunker, as all did.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+
+from airweave.platform.chunkers.pages import Running, is_page_number
 
 #: The longest piece of a table, in characters, with all it repeats. A call shows its AI 2,500 of a
 #: piece (gooclaim-engine, `voice_knowledge.py`); the semantic chunker's pieces are about as long.
@@ -47,7 +48,6 @@ _CELLS = re.compile(r"(?<!\\)\|")
 _DASHES = re.compile(r":?-+:?")
 _NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
 _YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
-_PAGE_NUMBER = re.compile(r"\W*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\W*$", re.IGNORECASE)
 _STAND_IN = re.compile(r"(?:col(?:umn)?|unnamed)\W*\d*$", re.IGNORECASE)
 _NOTHING = frozenset({"", "nil", "na", "none"})  # without their dots and dashes
 _NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
@@ -172,7 +172,7 @@ def cut(text: str) -> list[Piece]:
     before: Table | None = None
     title, group = "", None
     found = list(_tables(text))
-    running = _running(text) if len(found) > 1 else frozenset()
+    running = Running(text)
     for number, table in enumerate(found):
         if before is not None and _goes_on(before, table, text[before.end : table.start], running):
             table = _named(table, before)
@@ -206,7 +206,7 @@ def _group_at_the_end(rows: Sequence[Line], group: Line | None) -> Line | None:
 
 def _says_something(text: str) -> bool:
     """More than blank space and page numbers."""
-    return any(line.strip() and not _PAGE_NUMBER.match(line) for line in text.splitlines())
+    return any(line.strip() and not is_page_number(line) for line in text.splitlines())
 
 
 def _lines(text: str) -> Iterator[Line]:
@@ -270,19 +270,7 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
     return taken
 
 
-def _running(text: str) -> frozenset[str]:
-    """Heads and feet of pages: at the edge of most pages, of three at least. A title is on one.
-
-    Nearly all of them: "ICU charges" may come back on every other page, and is a title.
-    """
-    pages = [
-        [line for raw in page.splitlines() if (line := raw.strip())] for page in text.split("\f")
-    ]
-    on = Counter(line for page in pages for line in {*page[:2], *page[-2:]} if line[0] != "|")
-    return frozenset(line for line, count in on.items() if count >= max(3, len(pages) * 0.8))
-
-
-def _goes_on(before: Table, table: Table, between: str, running: frozenset[str]) -> bool:
+def _goes_on(before: Table, table: Table, between: str, running: Running) -> bool:
     """Whether this is the table of the page before: its names again, or its next serial number.
 
     🔴 A first line that only looked like the rows before it was "Age | 25 | 35", the names of a
@@ -292,10 +280,7 @@ def _goes_on(before: Table, table: Table, between: str, running: frozenset[str])
         return False
     if between.count("\f") != 1 or table.columns != before.columns:
         return False
-    if any(
-        line.strip() and line.strip() not in running and not _PAGE_NUMBER.match(line)
-        for line in between.splitlines()
-    ):
+    if any(line.strip() and line not in running for line in between.splitlines()):
         return False
     if before.says_names and table.says_names == before.says_names:
         return True
@@ -326,12 +311,12 @@ def _note_end(text: str, start: int, following: int | None) -> int:
     return end if 0 < len(text[start:end].strip()) <= BESIDE else start
 
 
-def _title(lead: str, running: frozenset[str]) -> str:
+def _title(lead: str, running: Running) -> str:
     """The last block over the table, when it is short enough to be its title."""
     block: list[str] = []
     for line in reversed(lead.splitlines()):
         said = line.strip()
-        if said and said not in running and not _PAGE_NUMBER.match(said):
+        if said and said not in running:
             block.append(said)
         elif block:
             break

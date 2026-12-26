@@ -24,6 +24,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import statistics
@@ -60,13 +61,17 @@ class Question:
 
 @dataclass(frozen=True)
 class Outcome:
-    """``whole``: a piece holds all of the answer. ``at``: its place among the hits, from 1."""
+    """``whole``: a piece holds all of the answer. ``at``: its place among the hits, from 1.
+
+    ``by_words``: its place by keywords alone, when no library was asked.
+    """
 
     question: Question
     whole: bool
     size: int = 0
     at: int | None = None
     hits: int = 0
+    by_words: int | None = None
 
 
 def plain(text: str) -> str:
@@ -136,9 +141,33 @@ async def cut(name: str, text: str) -> list[str]:
     return [piece.textual_representation or "" for piece in pieces]
 
 
+def by_words(words: str, pieces: Sequence[str]) -> list[int]:
+    """The pieces by plain keywords (BM25), best first: a stand-in for the search, with no server.
+
+    It knows no meaning and no other language. It shows whether shorter pieces are lost in number.
+    """
+    bags = [Counter(re.findall(r"\w+", plain(piece))) for piece in pieces]
+    usual = statistics.mean(sum(bag.values()) for bag in bags) or 1.0
+    asked = set(re.findall(r"\w+", plain(words)))
+    rare = {
+        word: math.log(1 + (len(bags) - n + 0.5) / (n + 0.5))
+        for word in asked
+        if (n := sum(word in bag for bag in bags))
+    }
+    scores = [
+        sum(
+            weight * bag[word] * 2.2 / (bag[word] + 1.2 * (0.25 + 0.75 * bag.total() / usual))
+            for word, weight in rare.items()
+        )
+        for bag in bags
+    ]
+    return sorted(range(len(pieces)), key=lambda i: -scores[i])
+
+
 def of_pieces(questions: Sequence[Question], pieces: dict[str, list[str]]) -> list[Outcome]:
     """Each question with an answer: does one piece hold it, and how long is the shortest?"""
     outcomes = []
+    every = [(name, piece) for name, of_one in pieces.items() for piece in of_one]
     for question in questions:
         if question.document not in pieces:
             continue
@@ -147,7 +176,17 @@ def of_pieces(questions: Sequence[Question], pieces: dict[str, list[str]]) -> li
             for p in pieces[question.document]
             if holds(p[:SEEN_ON_A_CALL], question.together)
         ]
-        outcomes.append(Outcome(question, bool(sizes), min(sizes, default=0)))
+        order = by_words(question.words, [piece for _, piece in every])
+        at = next(
+            (
+                place
+                for place, i in enumerate(order, 1)
+                if every[i][0] == question.document
+                and holds(every[i][1][:SEEN_ON_A_CALL], question.together)
+            ),
+            None,
+        )
+        outcomes.append(Outcome(question, bool(sizes), min(sizes, default=0), by_words=at))
     return outcomes
 
 
@@ -217,6 +256,9 @@ def report(title: str, outcomes: Sequence[Outcome], kinds: dict[str, dict[str, s
         # Shorter is better at the same score: less that nobody asked for beside the answer.
         length = f", the piece {int(statistics.median(sizes))} characters" if sizes else ""
         lines.append(f"   {kind:10} {good[kind]:3} of {asked[kind]}{length}")
+    if any(o.by_words for o in answered):
+        early = sum((o.by_words or FIRST + 1) <= FIRST for o in answered)
+        lines.append(f"   by keywords alone, among all pieces: in the first {FIRST} for {early}")
     lines += [f"   NOT {o.question.id}: {_why(o)}" for o in answered if not _good(o)]
     if nothing := [o for o in outcomes if not o.question.document]:
         empty = sum(o.hits == 0 for o in nothing)

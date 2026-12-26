@@ -101,3 +101,11 @@ def test_every_question_names_a_document_we_know_and_what_must_stand_together() 
         assert (question.document in documents) == bool(question.together), question.id
         assert question.ask and question.words
     assert {q.document for q in questions} - {None} == set(documents)
+
+
+def test_a_piece_is_placed_by_its_keywords() -> None:
+    pieces = ["the ambulance waits", "oxygen per hour for a ward", "oxygen " + "word " * 300]
+    assert ev.by_words("oxygen per hour", pieces)[0] == 1
+    oxygen, hernia = ev.of_pieces([OXYGEN, HERNIA], {"tariff": [WITH_NAMES], "policy": ["x"]})
+    assert oxygen.by_words == 1 and hernia.by_words is None
+    assert "in the first 4 for 1" in ev.report("pieces", [oxygen, hernia], KINDS)

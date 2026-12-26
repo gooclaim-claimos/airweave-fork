@@ -1,5 +1,5 @@
 {
-  "about": "Questions a member, a TPA or a hospital desk asks, over public documents. `together` = what ONE piece must hold for the answer to be read and not guessed: the row and its column's name, a cover and its limit, a list and what it is a list of. A part with `*` in it is looked for with the mark. `words` = the search as `search_knowledge` asks for it (gooclaim-mcp-server): English, and the question's own language. The documents are not in git (they are their publishers'); `sha256` is that of the text the reader gave.",
+  "about": "Questions a member, a TPA or a hospital desk asks, over public documents. `together` = what ONE piece must hold for the answer to be read and not guessed: the row and its column's name, a cover and its limit, a list and what it is a list of, an exclusion and that it is one. A part with `*` in it is looked for with the mark. `words` = the search as `search_knowledge` asks for it (gooclaim-mcp-server): English, and the question's own language. The documents are not in git (they are their publishers'); `sha256` is that of the text the reader gave.",
   "documents": {
     "policy-wording": {"kind": "clause", "sha256": "b11da9d0e8a2e8d44cc877820c6e442b082d8fcc9eb42b31d4a28f6d2b18db29", "source": "https://www.godigit.com/content/dam/godigit/directportal/en/downloads/health/policy-wordings-arogya-sanjeevani-policy-go-digit.pdf"},
     "customer-information-sheet": {"kind": "clause", "sha256": "c9bfd60c22ccd199e406cdc7691773ad6b6a8d82e212a89ea0539cbdc27e1eb6", "source": "https://www.bajajgeneralinsurance.com/download-documents/health-insurance/health-guard/Health-Guard-CIS-print.pdf", "pages": "5"},
@@ -69,7 +69,14 @@
 
     {"id": "none-mri", "document": null, "ask": "MRI scan ka charge kitna hai?", "words": "MRI scan charge", "together": []},
     {"id": "none-cricket", "document": null, "ask": "Who won the cricket world cup?", "words": "cricket world cup winner", "together": []},
-    {"id": "policy-abroad", "document": "policy-wording", "ask": "Does the policy pay for an operation in Dubai?", "words": "treatment outside India abroad cover", "together": ["Treatment taken outside the geographical limits of India"]},
+    {"id": "policy-war", "document": "policy-wording", "ask": "Is an injury from war or a civil war paid?", "words": "war invasion civil war injury covered excluded", "together": ["EXCLUSIONS", "War (whether declared or not)"]},
+    {"id": "policy-domiciliary", "document": "policy-wording", "ask": "ghar pe ilaaj ka kharcha milega kya?", "words": "domiciliary hospitalization OPD treatment covered excluded", "together": ["EXCLUSIONS", "Domiciliary Hospitalization and OPD treatment"]},
+    {"id": "policy-vitamins", "document": "policy-wording", "ask": "क्या विटामिन की गोलियों का पैसा मिलता है?", "words": "vitamins dietary supplements without prescription विटामिन", "together": ["EXCLUSIONS", "Dietary supplements", "Vitamins"]},
+    {"id": "policy-ivf", "document": "policy-wording", "ask": "IVF ka kharcha cover hai kya?", "words": "IVF infertility treatment cover", "together": ["EXCLUSIONS", "Sterility and Infertility", "IVF"]},
+    {"id": "policy-diving", "document": "policy-wording", "ask": "Is an injury from professional scuba diving covered?", "words": "scuba diving adventure sports injury professional", "together": ["EXCLUSIONS", "scuba diving", "as a professional"]},
+    {"id": "guide-provisional-papers", "document": "hospital-guide", "ask": "Provisional onboarding ke liye kaunse papers chahiye?", "words": "checklist provisional onboarding documents", "together": ["Checklist for Provisional Onboarding", "Hospital Registration Certificate", "Hospital ROHINI ID"]},
+    {"id": "cghs-toiletries", "document": "cghs-memorandum", "ask": "Can a CGHS bill include shampoo and toothpaste?", "words": "toiletries shampoo toothpaste non-admissible CGHS bill", "together": ["Non-Admissible Items", "toothpaste", "shall not be reimbursed"]},
+    {"id": "policy-abroad", "document": "policy-wording", "ask": "Does the policy pay for an operation in Dubai?", "words": "treatment outside India abroad cover", "together": ["EXCLUSIONS", "Treatment taken outside the geographical limits of India"]},
     {"id": "none-car", "document": null, "ask": "Gaadi ke accident mein repair ka paisa milta hai?", "words": "car repair cost after accident", "together": []},
     {"id": "none-pet", "document": null, "ask": "क्या पालतू कुत्ते का इलाज कवर है?", "words": "pet dog treatment cover पालतू कुत्ते का इलाज", "together": []}
   ]
