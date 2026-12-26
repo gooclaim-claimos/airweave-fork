@@ -205,7 +205,7 @@ class SearchLines:
                 except _Refused:
                     failed = self.FAILED
                     return
-            failed = 0 if said else failed + 1
+            failed = 0 if any(said) else failed + 1
             lines[start : start + len(said)] = said
 
         try:
@@ -221,18 +221,27 @@ class SearchLines:
         return lines
 
     async def _of_batch(self, batch: Sequence[str]) -> list[str]:
-        """The lines of one call; nothing when the gateway gave no answer."""
+        """A line for each of one call, in order; all empty when the gateway gave no answer."""
+        nothing = [""] * len(batch)
         try:
-            return await self._ask(batch) or []
-        except ValueError:  # one passage may be what it cannot take: the others get their lines
+            return await self._ask(batch, self.TRIES) or nothing
+        except _ContentRefused:
             if len(batch) == 1:
-                return [""]
-            return [line for passage in batch for line in await self._of_batch([passage])] or []
+                return nothing
+        # One passage may be what it cannot take: the others get their lines. 🔴 Each keeps its
+        # place: one that got no answer moved every line after it to its neighbour (review).
+        lines = []
+        for passage in batch:
+            try:
+                lines += await self._ask([passage], 1) or [""]
+            except _ContentRefused:
+                lines.append("")
+        return lines
 
-    async def _ask(self, batch: Sequence[str]) -> list[str] | None:
-        """Raises ``ValueError`` when this content is refused, or its answer cannot be read."""
+    async def _ask(self, batch: Sequence[str], tries: int) -> list[str] | None:
+        """Raises `_ContentRefused` when this content is refused, or its answer cannot be read."""
         unreadable = False
-        for attempt in range(1, self.TRIES + 1):
+        for attempt in range(1, tries + 1):
             unreadable = False
             try:
                 response = await self._client.post(
@@ -251,14 +260,14 @@ class SearchLines:
                 pass
             except (KeyError, IndexError, TypeError, json.JSONDecodeError):
                 unreadable = True
-            if attempt < self.TRIES:
+            if attempt < tries:
                 await asyncio.sleep(self._wait * attempt)
         if unreadable:
             raise _ContentRefused
         return None
 
 
-class _ContentRefused(ValueError):
+class _ContentRefused(Exception):
     """This passage, or one of these, is what the model cannot answer."""
 
 

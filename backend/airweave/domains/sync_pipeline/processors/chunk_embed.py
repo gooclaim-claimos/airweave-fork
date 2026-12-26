@@ -390,6 +390,12 @@ class ChunkEmbedProcessor:
                 )
 
         skipped = len(chunk_entities) - len(successful_entities)
+        kept = {e.data_sources_system_metadata.original_entity_id for e in successful_entities}
+        every = {e.data_sources_system_metadata.original_entity_id for e in chunk_entities}
+        if lost := every - kept:  # Gooclaim: nothing of these can be found
+            sync_context.logger.error(
+                f"[ChunkEmbedProcessor] {len(lost)} documents lost every piece: none was embedded"
+            )
         if skipped:
             sync_context.logger.warning(
                 "[ChunkEmbedProcessor] Skipped %d/%d entities due to embedding failures",

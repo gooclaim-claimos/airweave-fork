@@ -877,6 +877,27 @@
       ]
     },
     {
+      "id": "all-regulator",
+      "document": "expenses-not-paid",
+      "ask": "Go Digit urine bag ka paisa dega kya?",
+      "words": "Go Digit urine bag payable",
+      "together": [
+        "List of Expenses Generally Excluded",
+        "URINE BAG",
+        "Payable where medically necessary"
+      ]
+    },
+    {
+      "id": "all-tpa",
+      "document": "hospital-guide",
+      "ask": "What does GIPSA mean for an IFFCO Tokio claim?",
+      "words": "IFFCO Tokio GIPSA meaning",
+      "together": [
+        "GIPSA",
+        "Public Sector Association"
+      ]
+    },
+    {
       "id": "none-mri",
       "document": null,
       "ask": "MRI scan ka charge kitna hai?",

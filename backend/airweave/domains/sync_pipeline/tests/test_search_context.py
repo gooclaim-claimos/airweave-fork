@@ -227,6 +227,35 @@ async def test_one_passage_that_is_refused_does_not_take_the_lines_of_the_others
     assert await lines.of([HINDI, "BAD", HINDI]) == ["line 0", "", "line 0"]
 
 
+async def test_a_passage_without_an_answer_keeps_its_place() -> None:
+    """🔴 Every line after it went to its neighbour: a clause was found by the next one's words."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        said = json.loads(request.content)["messages"][1]["content"]
+        if "BAD" in said:
+            return httpx.Response(400)
+        name = said.split("]\n")[1]
+        return httpx.Response(503) if name == "P0" else _said(0, **{"0": f"line of {name}"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    lines = sc.SearchLines("http://gw", "k", http_client=client, wait=0)
+    passages = [*(f"P{n}" for n in range(7)), "BAD"]
+    assert await lines.of(passages) == ["", *(f"line of P{n}" for n in range(1, 7)), ""]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(400),
+        httpx.Response(200, json={"choices": [{"message": {"content": "```json {} ```"}}]}),
+    ],
+)
+async def test_a_model_that_cannot_do_the_task_is_not_asked_for_every_piece(reply: object) -> None:
+    lines, seen = _gateway(reply)  # type: ignore[arg-type]
+    assert await lines.of([HINDI] * 2_000) == [""] * 2_000
+    assert len(seen) <= (lines.FAILED + lines.AT_ONCE) * (lines.TRIES + lines.IN_ONE)
+
+
 async def test_the_lines_may_take_long_and_not_forever() -> None:
     async def slow(_request: httpx.Request) -> httpx.Response:
         await asyncio.sleep(5)
