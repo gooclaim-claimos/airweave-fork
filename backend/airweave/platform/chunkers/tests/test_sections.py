@@ -335,16 +335,54 @@ def test_a_head_that_a_parser_marks_in_three_ways_is_one_head() -> None:
     assert len(said) > 4 and all("D. EXCLUSIONS" in piece.text for piece in said)
 
 
-def test_a_part_of_a_document_has_a_head_of_its_own() -> None:
-    """The pages next to a page tell it, not all of a long document."""
-    running = Running(_pages([f"Words {'ab' * n}" for n in range(9)] + ["Good Hospital"] * 5))
-    assert "Good Hospital" in running and "Words ab" not in running
+OTHERS = [f"Words {'ab' * n}" for n in range(9)]
 
 
-@pytest.mark.parametrize("head", ["## Room charges", "EXCLUSIONS", "What is covered"])
-def test_what_may_be_a_chapter_is_not_taken_for_a_head(head: str) -> None:
-    """🔴 The name of a chapter over each of its pages: without it an exclusion says nothing."""
-    assert head not in Running(_pages([f"Words {'ab' * n}" for n in range(9)] + [head] * 6))
+@pytest.mark.parametrize(
+    "head", ["Annexure I List of Non-Medical Items", "Claims Procedure", "EXCLUSIONS", "Good Hospital"]
+)
+def test_what_stands_over_a_part_of_the_pages_is_never_taken_out(head: str) -> None:
+    """🔴 As a running head: the items not payable of an annexure stood under BENEFITS (review)."""
+    texts = [*["x"] * 8, "# C. BENEFITS\n\n## 1. Room rent\n\nroom", *[f"item {n}" for n in range(6)]]
+    for first in (head, f"# {head}"):
+        text = _pages([*OTHERS, first, *[head] * 5], *texts)
+        assert head not in Running(text) and _under(text, "item 0") == _under(text, "item 4")
+        assert "BENEFITS" not in _under(text, "item 4") or head == "Good Hospital"
+
+
+def _under(text: str, said: str) -> str:
+    return " › ".join(h.title for h in sections.Outline(text).at(text.index(said)))
+
+
+@pytest.mark.parametrize(
+    "foot",
+    ["For exclusions read the policy wording", "Subject to terms and exclusions", "Good Health Cover"],
+)
+def test_a_foot_may_speak_of_exclusions(foot: str) -> None:
+    """🔴 It was no foot then, and each page's clauses lost their headings (review)."""
+    said = ["# A. BENEFITS\n\n## 1. Room", "one", "two\n\n## 2. ICU\n\nthree"]
+    for more in ("", f"{SAY}\n\n{SAY}a\n\n"):  # a short page, and a longer one
+        text = "\n\n\f\n\n".join(f"{one}\n\n{more}{foot}" for one in said)
+        assert foot in Running(text)
+        assert _under(text, "two") == "A. BENEFITS › 1. Room"
+        assert _under(text, "three") == "A. BENEFITS › 2. ICU"
+
+
+def test_what_every_plan_says_is_kept_of_every_plan() -> None:
+    """🔴 The same sum on each plan's page was a foot, and all plans but the first lost it."""
+    plan = "**Plan {}**\n\n## 1. Stay\n\nMaternity: Rs 50000\n\nWait: 24 months\n\nCo-payment: 10%"
+    for count in (3, 5):
+        text = "\n\n\f\n\n".join(plan.format(name) for name in "PQRST"[:count])
+        said = "\n".join(piece.text for piece in _pieces(text))
+        for part in ("Rs 50000", "24 months", "10%"):
+            assert said.count(part) == count
+
+
+@pytest.mark.parametrize(
+    "title", ["2. Items for which coverage is not available", "2. No cover for", "2. Benefit not available"]
+)
+def test_not_available_is_not_paid(title: str) -> None:
+    assert _under(f"# C. BENEFITS\n\n## 1. Room\n\nroom\n\n## {title}\n\nbelts", "belts") == title
 
 
 def test_a_list_that_a_heading_cut_goes_on_where_it_was() -> None:

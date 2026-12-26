@@ -64,11 +64,11 @@ Every API request sets the gateway tenant to the request's organization
 6. Cutting into pieces (`platform/chunkers/document.py`). A Markdown table, in any kind of document, is cut by `tables.py`: whole if
    it fits 2,000 characters, else between its rows, with its title, its column names and the group a row stands under on every piece;
    one that goes on over a page without its names
-   gets those of the page before, only on proof: nothing but a page number or running head stands
+   gets those of the page before, only on proof: nothing but page numbers and running heads stands
    between, and its serial numbers go on (26, 27). A wrong name is worse than none. The text between tables is cut at its headings
    and numbered clauses (`sections.py`): what belongs together stays together up to 1,500 characters, small neighbours are joined, and
    the headings a piece stands under are written over it ("D. EXCLUSIONS › II. SPECIFIC EXCLUSIONS"), only where the numbering proves
-   them; what is paid and what is not never stand under each other. Page numbers and running heads are taken out. A document with fewer than three headings goes to the semantic chunker (about
+   them; what is paid and what is not never stand under each other. Page numbers and running heads are taken out: a head is told by the pages next to it, whatever marks the reader gave it (`pages.py`). A document with fewer than three headings goes to the semantic chunker (about
    512 tokens a piece). A table written as HTML is not seen.
 7. Embedding through `OPENAI_BASE_URL`, write to Vespa with
    `data_sources_system_metadata_page_start` / `_page_end`.

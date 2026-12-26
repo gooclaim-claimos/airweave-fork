@@ -28,7 +28,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
-from airweave.platform.chunkers.pages import Running
+from airweave.platform.chunkers.pages import WORDS, Running
 from airweave.platform.chunkers.paid import disagree
 
 #: The longest piece, in characters, with the headings over it; as `tables.PIECE`.
@@ -58,8 +58,6 @@ _CHAPTER = re.compile(
     r"|waiting|payable|limit|disallow|deduction|not\b|nahi|what we)|अपवर्जन|बहिष्करण|लाभ|कवर|दावा",
     re.IGNORECASE,
 )
-#: A chapter's name is short.
-WORDS = 7
 _FENCE = ("```", "~~~")
 _BUILDER = frozenset({"# Metadata", "# Content"})  # written by the text builder over every document
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50}
@@ -205,6 +203,8 @@ class Outline:
             if not said or said in self.running or self.running.is_number(line.start):
                 continue
             last = self._headings[-1] if self._headings else None
+            if self._changes_nothing(line, last):
+                continue
             heading = _heading(line, last)
             if heading is None:
                 # Three headings of a kind and no text: a table of contents, and it ends here.
@@ -225,6 +225,14 @@ class Outline:
             seen[heading.style] = heading.value
             if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
                 run = []
+
+    def _changes_nothing(self, line: Line, last: Heading | None) -> bool:
+        """What the page before had there too, unless it is marked, or speaks against ``last``."""
+        said = line.text.strip()
+        place = line.start + len(line.text) - len(line.text.lstrip())
+        if said.startswith("#") or not self.running.is_no_news(place):
+            return False
+        return not (last and any(disagree(said, over.title) for over in last.chain))
 
     def _read_text(
         self, line: Line, last: Heading | None, lists: _Lists, *, ends_contents: bool
@@ -296,7 +304,7 @@ def _unread(text: str, running: Running) -> list[int]:
     """
     places, at, was_empty = [], 0, False
     for number, page in enumerate(text.split("\f")):
-        is_empty = running.says_nothing(page)
+        is_empty = running.says_nothing(page, at)
         if was_empty and not is_empty:
             places.append(at)
         was_empty = is_empty and number > 0

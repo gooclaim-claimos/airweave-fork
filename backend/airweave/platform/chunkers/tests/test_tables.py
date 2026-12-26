@@ -152,6 +152,37 @@ def test_a_group_at_the_top_of_a_page_names_no_columns() -> None:
     assert all(one.startswith("## Day care\n\n") for one in said) and "150" in said[-1]
 
 
+@pytest.mark.parametrize("mark", ["", "## "])
+def test_the_head_of_another_ward_is_news(mark: str) -> None:
+    """🔴 "GENERAL WARD" stood over the prices of "PRIVATE WARD" (review)."""
+    said, number = [], 1
+    for ward in ("GENERAL WARD", "PRIVATE WARD"):
+        for page in range(5):
+            rows = _numbered(number, number + 5)
+            said.append(f"{mark * (page == 0)}{ward}\n\n{LIST}\n{rows}")
+            number += 5
+    pieces = [p.text for p in tables.cut("\n\n\f\n\n".join(said)) if p.is_table]
+    assert len(pieces) == 10
+    assert not any("GENERAL" in one for one in pieces[5:]) and all("PRIV" in one for one in pieces[5:])
+
+
+def test_a_foot_that_speaks_of_exclusions_does_not_part_a_table() -> None:
+    pages = [f"{LIST}\n{_numbered(1, 5)}"]
+    pages += [f"{_numbered(n, n + 1)}\n{RULE}\n{_numbered(n + 1, n + 5)}" for n in (5, 10)]
+    text = "\n\n\f\n\n".join(f"{one}\n\nFor exclusions read the policy wording" for one in pages)
+    assert [LIST in piece.text for piece in tables.cut(text)] == [True] * 3
+
+
+def test_a_number_that_follows_takes_no_names_from_a_table_that_has_its_own() -> None:
+    """🔴 Two ways found by review: the names under a group, and a list after a row of one fact."""
+    first = "| No | Item | NABH | Other |\n| --- | --- | --- | --- |\n| 1 | A | 5 | 6 |"
+    own = "| ICU |  |  |  |\n| --- | --- | --- | --- |\n| No | Item | Other | NABH |\n| 2 | B | 6 | 7 |"
+    assert "| NABH | Other |" not in tables.cut(f"{first}\n\n{own}")[-1].text
+    for between in ("\n\n", "\n\n\f\n\n"):
+        text = f"| Room | Rs. 5000 |\n| --- | --- |{between}| 1 | Ambulance |\n| --- | --- |\n| 2 | Oxygen |"
+        assert "Room" not in tables.cut(text)[-1].text
+
+
 def test_two_tables_on_one_page_are_two() -> None:
     """The same names, and row 1 again; or its next number, and a text of its own between."""
     first = f"## Pune\n\n{LIST}\n{_numbered(1, 10)}"

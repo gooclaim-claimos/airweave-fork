@@ -12,6 +12,7 @@ _NOT_PAID = re.compile(
     r"|\bnon-?\s?(?:payable|admissible)|\binadmissible"
     r"|\bnot\s+(?:be\s+)?(?:cover|pa(?:y|id)|admissible|reimburs|insured|liable)"
     r"|\b(?:cover|pay|paid|milega|milta|milti)\b.{0,20}\bnahi|\bnahi\b.{0,20}\b(?:cover|mileg|milt)"
+    r"|\b(?:cover|benefit)\w*\b.{0,20}\bnot\s+(?:be\s+)?available|\bno\s+(?:cover|benefit)"
     r"|अपवर्जन|बहिष्करण|(?:कवर|भुगतान|देय|शामिल|मिले).{0,20}नहीं|नहीं.{0,20}(?:कवर|भुगतान|मिले)",
     re.IGNORECASE,
 )

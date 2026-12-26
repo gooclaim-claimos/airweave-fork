@@ -48,6 +48,8 @@ _CELLS = re.compile(r"(?<!\\)\|")
 _DASHES = re.compile(r":?-+:?")
 _NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
 _YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
+#: The name of a column of serial numbers: "Sl No", "Sr. No", "S.No.", "#".
+_SERIAL = re.compile(r"\W*(?:s(?:[lri]|erial)?\W*)?(?:no|number|#)\W*$|#", re.IGNORECASE)
 _STAND_IN = re.compile(r"(?:col(?:umn)?|unnamed)\W*\d*$", re.IGNORECASE)
 _NOTHING = frozenset({"", "nil", "na", "none"})  # without their dots and dashes
 _NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
@@ -141,8 +143,12 @@ class Table:
         🔴 A page began with "|  | Procedures on the breast |", and that stood over the dialysis
         and the fractures of three pages (2026-12-26): one cell names the rows under it at most.
         """
-        said = [line for line in self.names if not line.is_rule]
-        return not said[0].is_data and not (len(said) == 1 and said[0].is_alone)
+        return not self.names[0].is_data and not self.has_a_lone_cell
+
+    @property
+    def has_a_lone_cell(self) -> bool:
+        """Whether one cell is all that stands where the names should."""
+        return self.names[0].is_alone and all(line.is_rule for line in self.names[1:])
 
     @property
     def columns(self) -> int:
@@ -186,7 +192,7 @@ def cut(text: str) -> list[Piece]:
     found = list(_tables(text))
     running = Running(text)
     for number, table in enumerate(found):
-        if before is not None and _goes_on(before, table, text[before.end : table.start], running):
+        if before is not None and _goes_on(before, table, text, running):
             table = _named(table, before)
         else:
             title, group = "", None
@@ -197,7 +203,7 @@ def cut(text: str) -> list[Piece]:
             pieces.append(Piece(text[at:lead_at], at, lead_at, is_table=False))
         lead = text[lead_at : table.start]
         # A page's head is a title where nothing better is known: it may be one, on many pages.
-        title = _title(lead, running) or title or _title(lead)
+        title = _title(lead, lead_at, running) or title or _title(lead, lead_at)
         following = found[number + 1].start if number + 1 < len(found) else None
         end = _note_end(text, table.end, following)
         above = lead.strip().replace("\r", "")
@@ -284,7 +290,7 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
     return taken
 
 
-def _goes_on(before: Table, table: Table, between: str, running: Running) -> bool:
+def _goes_on(before: Table, table: Table, text: str, running: Running) -> bool:
     """Whether this is the table before it: its names over the page, or its next serial number.
 
     🔴 A first line that only looked like the rows before it was "Age | 25 | 35", the names of a
@@ -292,21 +298,26 @@ def _goes_on(before: Table, table: Table, between: str, running: Running) -> boo
     """
     if before.names[0].is_data:  # it had no names itself
         return False
+    between = text[before.end : table.start]
     pages = between.count("\f")
-    if pages > 1 or table.columns != before.columns or not running.says_nothing(between):
+    if pages > 1 or table.columns != before.columns:
+        return False
+    # 🔴 "PRIVATE WARD" over this page and "GENERAL WARD" over the one before is news.
+    if not running.says_nothing(between, before.end):
         return False
     # On one page a parser parts a table too: there its next serial number is the only proof.
     if pages and before.says_names and table.says_names == before.says_names:
         return True
-    # Names at the foot of a page and no row under them: row 1 comes overleaf.
-    first = None if before.rows else 0
     said = (row for row in reversed(before.rows) if any(row.cells) and not row.is_alone)
-    last = next((row.serial for row in said), first)
+    last = next((row.serial for row in said), None)
+    if not before.rows and pages and _SERIAL.match(before.names[0].cells[0]):
+        last = 0  # names at the foot of a page and no row under them: row 1 comes overleaf
     if last is None:
         return False
     # The end of a row that the page cut ("|  |  | is payable |"), or a group: row 196 is under it.
-    first = table.rows[0] if table.names[0].is_alone and table.rows else table.names[0]
-    return first.serial == last + 1
+    # 🔴 Not where names stand under the group: they are this table's own.
+    is_under = table.has_a_lone_cell and table.rows
+    return (table.rows[0] if is_under else table.names[0]).serial == last + 1
 
 
 def _named(table: Table, before: Table) -> Table:
@@ -332,12 +343,19 @@ def _note_end(text: str, start: int, following: int | None) -> int:
     return end if 0 < len(text[start:end].strip()) <= BESIDE else start
 
 
-def _title(lead: str, running: Running | None = None) -> str:
-    """The last block over the table, when it is short enough to be its title."""
+def _title(lead: str, start: int, running: Running | None = None) -> str:
+    """The last block over the table, when it is short enough to be its title.
+
+    With ``running``, without what the page before had there too.
+    """
     block: list[str] = []
-    for line in reversed(lead.splitlines()):
-        said = line.strip()
-        if not (running.says_nothing(said) if running else may_be_page_number(said) or not said):
+    for line in reversed(list(_lines(lead))):
+        said = line.text.strip()
+        if said and not (
+            running.says_nothing(line.text, start + line.start)
+            if running
+            else may_be_page_number(said)
+        ):
             block.append(said)
         elif block:
             break
