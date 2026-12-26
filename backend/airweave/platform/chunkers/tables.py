@@ -190,7 +190,7 @@ def cut(text: str) -> list[Piece]:
     at = 0
     before: Table | None = None
     title, group = "", None
-    titles: set[str] = set()  # that tables had of their own
+    titles: set[str] = set()  # each line of those before
     found = list(_tables(text))
     running = Running(text)
     for number, table in enumerate(found):
@@ -212,9 +212,8 @@ def cut(text: str) -> list[Piece]:
             pieces.append(Piece(text[at:lead_at], at, lead_at, is_table=False))
         lead = text[lead_at : table.start]
         # A page's head is a title where nothing better is known: it may be one, on many pages.
-        if own := _title(lead, lead_at, running):
-            titles.add(own)
-        title = own or title or _title(lead, lead_at)
+        title = _title(lead, lead_at, running) or title or _title(lead, lead_at)
+        titles |= _said(title)
         following = found[number + 1].start if number + 1 < len(found) else None
         end = _note_end(text, table.end, following)
         above = lead.strip().replace("\r", "")
@@ -307,7 +306,12 @@ def _is_of_another(lead: str, title: str, titles: set[str]) -> bool:
     🔴 "GENERAL WARD" and "PRIVATE WARD" on each page: the second's title was given to the first of
     the next page, which had its own (review).
     """
-    return any(said in titles and said != title for _, said in lines_of(lead))
+    return bool(_said(lead) & (titles - _said(title)))
+
+
+def _said(text: str) -> set[str]:
+    """Its lines, without their marks: "## WARD" on one page is "WARD" on the next."""
+    return {Running.key(said) for _, said in lines_of(text)}
 
 
 def _goes_on(before: Table, table: Table, text: str, running: Running, title: str) -> bool:

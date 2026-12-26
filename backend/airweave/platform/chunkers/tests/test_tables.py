@@ -166,19 +166,31 @@ def test_the_head_of_another_ward_is_news(mark: str) -> None:
     assert not any("GENERAL" in one for one in pieces[5:]) and all("PRIV" in one for one in pieces[5:])
 
 
-@pytest.mark.parametrize("names", [("GENERAL WARD", "PRIVATE WARD"), ("## Exclusions", "## Benefits")])
+@pytest.mark.parametrize("opening", ["Tariff\n\nopening\n\n\f\n\n", ""])
 @pytest.mark.parametrize("goes_on", [False, True])
-def test_two_titled_tables_on_each_page(names: tuple[str, str], goes_on: bool) -> None:
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("GENERAL WARD", "PRIVATE WARD"),
+        ("## Exclusions", "## Benefits"),
+        ("Gold Plan\nBenefits", "Gold Plan\nExclusions"),
+        ("Good Insurer\nExclusions", "Benefits"),
+        ("Good Hospital\nGENERAL WARD", "PRIVATE WARD"),
+        ("GENERAL WARD\n(per day)", "PRIVATE WARD\n(per day)"),
+    ],
+)
+def test_two_titled_tables_on_each_page(names: tuple[str, str], goes_on: bool, opening: str) -> None:
     """🔴 The last title of a page was given to the first table of the next, which had its own."""
-    number, pages = 1, ["Tariff\n\nopening"]
-    for _ in range(3):
+    number, pages = 1, []
+    for mark in ("", "## ", ""):  # a parser marks the same title on one page only
         page = []
         for name in names:
-            page.append(f"{name}\n\n{LIST}\n{_numbered(number, number + 4)}")
+            page.append(f"{mark}{name}\n\n{LIST}\n{_numbered(number, number + 4)}")
             number += 4 * goes_on
         pages.append("\n\n".join(page))
-    pieces = [p.text for p in tables.cut("\n\n\f\n\n".join(pages)) if p.is_table]
-    assert [(names[0] in one, names[1] in one) for one in pieces] == [(True, False), (False, True)] * 3
+    pieces = [p.text for p in tables.cut(opening + "\n\n\f\n\n".join(pages)) if p.is_table]
+    first, second = (name.split("\n")[-1 if "Plan" in name or "Good" in name else 0] for name in names)
+    assert [(first in one, second in one) for one in pieces] == [(True, False), (False, True)] * 3
 
 
 def test_another_department_has_not_the_title_of_the_one_before() -> None:
