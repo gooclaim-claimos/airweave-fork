@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -81,16 +81,22 @@ def service() -> StandIn:
 
 
 @pytest.fixture
-async def converter(service: StandIn) -> AsyncIterator[PdfAtReaderConverter]:
+def tenant() -> Iterator[None]:
+    # Not in an async fixture: before pytest-asyncio 1.0 a test does not see what one sets.
+    set_gateway_tenant(TENANT)
+    yield
+    set_gateway_tenant(None)
+
+
+@pytest.fixture
+async def converter(service: StandIn, tenant: None) -> AsyncIterator[PdfAtReaderConverter]:
     async def sleep(seconds: float) -> None:
         service.waits.append(seconds)
 
-    set_gateway_tenant(TENANT)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as http:
         token = MachineToken(http, "http://auth.test", "the-secret")
         reader = DocumentReader(http, "http://reader.test/", token, sleep)
         yield PdfAtReaderConverter(reader, upstream=Upstream())
-    set_gateway_tenant(None)
 
 
 @pytest.fixture
