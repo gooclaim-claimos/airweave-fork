@@ -70,6 +70,10 @@ class GooclaimUploadFileEntity(FileEntity):
     to extract text and pass it on to the embedder.
     """
 
+    #: Its text is the document's own and nothing else: what the upload says of it (name,
+    #: description) is what it is found by (`sync_pipeline/search_context.py`).
+    text_is_the_documents: ClassVar[bool] = True
+
     upload_id: str = AirweaveField(
         ...,
         description="Stable upload identifier (uuid set by the upload endpoint)",

@@ -18,9 +18,11 @@ from airweave.domains.converters.protocols import ConverterRegistryProtocol
 from airweave.domains.embedders.exceptions import EmbedderProviderError
 from airweave.domains.embedders.protocols import DenseEmbedderProtocol, SparseEmbedderProtocol
 from airweave.domains.ocr.pages import pages_of, without_breaks
+from airweave.domains.sync_pipeline import search_context
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError, SyncFailureError
 from airweave.domains.sync_pipeline.pipeline.text_builder import TextualRepresentationBuilder
 from airweave.domains.sync_pipeline.processors.utils import filter_empty_representations
+from airweave.domains.sync_pipeline.search_context import SearchLines, found_by, is_not_latin
 from airweave.platform.entities._base import BaseEntity, CodeFileEntity
 
 if TYPE_CHECKING:
@@ -36,8 +38,13 @@ class ChunkEmbedProcessor:
         converter_registry: ConverterRegistryProtocol,
         dense_embedder: DenseEmbedderProtocol,
         sparse_embedder: SparseEmbedderProtocol,
+        search_lines: SearchLines | None = None,
     ) -> None:
-        """Initialize with converter registry and embedding providers."""
+        """Initialize with converter registry and embedding providers.
+
+        ``search_lines`` writes an English line for pieces in another script; without it none has.
+        """
+        self._search_lines = search_lines
         self._text_builder = TextualRepresentationBuilder(converter_registry)
         self._dense_embedder = dense_embedder
         self._sparse_embedder = sparse_embedder
@@ -69,6 +76,9 @@ class ChunkEmbedProcessor:
         # Step 4: Release parent text (memory optimization)
         for entity in processed:
             entity.textual_representation = None
+
+        # Gooclaim: what a piece is found by, beside its own words
+        await self._add_english_lines(chunk_entities)
 
         # Step 5: Embed chunks (may remove entities that fail embedding)
         chunk_entities = await self._embed_entities(chunk_entities, sync_context)
@@ -140,6 +150,8 @@ class ChunkEmbedProcessor:
         """Chunk text with DocumentChunker: tables between their rows, the rest semantically."""
         from airweave.platform.chunkers.document import DocumentChunker  # noqa: PLC0415
 
+        for entity in entities:
+            search_context.add_to(entity)  # Gooclaim: every piece says which document it is of
         chunker = DocumentChunker()
         texts = [e.textual_representation for e in entities]
 
@@ -215,6 +227,21 @@ class ChunkEmbedProcessor:
                 chunk_entities.append(chunk_entity)
 
         return chunk_entities
+
+    async def _add_english_lines(self, pieces: List[BaseEntity]) -> None:
+        """Gooclaim: a document's pieces in another script get a line in English to be found by."""
+        if self._search_lines is None:
+            return
+        asked = [
+            piece
+            for piece in pieces
+            if piece.data_sources_system_metadata.search_context
+            and is_not_latin(piece.textual_representation or "")
+        ]
+        lines = await self._search_lines.of([p.textual_representation or "" for p in asked])
+        for piece, line in zip(asked, lines, strict=True):
+            if line:
+                piece.data_sources_system_metadata.search_context += f"\n{line}"
 
     # -------------------------------------------------------------------------
     # Embedding
@@ -303,7 +330,7 @@ class ChunkEmbedProcessor:
                 raise EntityProcessingError(
                     f"[ChunkEmbedProcessor] ChunkEntity {e.entity_id} has no textual_representation"
                 )
-            dense_texts.append(e.textual_representation)
+            dense_texts.append(found_by(e))
 
         entity_ids = [e.entity_id for e in chunk_entities]
         sync_context.logger.info(
@@ -347,9 +374,7 @@ class ChunkEmbedProcessor:
 
         for entity in chunk_entities:
             try:
-                results = await self._dense_embedder.embed_many(
-                    [entity.textual_representation]  # type: ignore[list-item]
-                )
+                results = await self._dense_embedder.embed_many([found_by(entity)])
                 successful_results.append(results[0])
                 successful_entities.append(entity)
             except Exception as exc:

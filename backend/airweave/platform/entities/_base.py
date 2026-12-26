@@ -71,6 +71,12 @@ class DataSourcesSystemMetadata(BaseModel):
     # converted text carried page breaks (domains/ocr/pages.py).
     page_start: Optional[int] = Field(None, description="First page of the chunk.")
     page_end: Optional[int] = Field(None, description="Last page of the chunk.")
+    # Gooclaim: what the chunk is found by beside its own words, and never quoted
+    # (domains/sync_pipeline/search_context.py).
+    search_context: Optional[str] = Field(
+        None, description="The document's name and opening, and a line in English. For finding only."
+    )
+    document_opening: Optional[str] = Field(None, description="What the document opens with.")
     original_entity_id: Optional[str] = Field(
         None, description="Original entity_id before chunking (for bulk deletes)"
     )

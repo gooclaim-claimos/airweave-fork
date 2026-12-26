@@ -134,6 +134,7 @@ from airweave.domains.sources.validation import SourceValidationService
 from airweave.domains.storage.sync_file_manager import SyncFileManager
 from airweave.domains.sync_pipeline.factory import SyncFactory
 from airweave.domains.sync_pipeline.processors.chunk_embed import ChunkEmbedProcessor
+from airweave.domains.sync_pipeline.search_context import SearchLines
 from airweave.domains.sync_pipeline.subscribers.progress_relay import SyncProgressRelay
 from airweave.domains.syncs.cursors.repository import SyncCursorRepository
 from airweave.domains.syncs.cursors.service import SyncCursorService
@@ -370,6 +371,7 @@ def create_container(settings: Settings) -> Container:
         converter_registry=converter_registry,
         dense_embedder=dense_embedder,
         sparse_embedder=sparse_embedder,
+        search_lines=SearchLines.from_environment(),
     )
 
     # Storage domain

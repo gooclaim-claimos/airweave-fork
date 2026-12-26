@@ -1,54 +1,63 @@
 {
-  "about": "Questions a member, a TPA or a hospital desk asks, over public documents. `together` = what ONE piece must hold for the answer to be read and not guessed: the row and its column's name, a cover and its limit, a list and what it is a list of, an exclusion and that it is one. A part with `*` in it is looked for with the mark. `words` = the search as `search_knowledge` asks for it (gooclaim-mcp-server): English, and the question's own language. The documents are not in git (they are their publishers'); `sha256` is that of the text the reader gave.",
+  "about": "Questions a member, a TPA or a hospital desk asks, over public documents. `together` = what ONE piece must hold for the answer to be read and not guessed: the row and its column's name, a cover and its limit, a list and what it is a list of, an exclusion and that it is one. A part with `*` in it is looked for with the mark. `words` = the search as `search_knowledge` asks for it (gooclaim-mcp-server): English, and the question's own language. `file` = the name a tenant would upload it under: the publisher's own, which often does not say whose document it is. The documents are not in git (they are their publishers'); `sha256` is that of the text the reader gave.",
   "documents": {
     "policy-wording": {
       "kind": "clause",
       "sha256": "06fa1d350c6b1fb3a8d6d4571173a1d26826d13394f21424c049561d9a85dad0",
-      "source": "https://www.godigit.com/content/dam/godigit/directportal/en/downloads/health/policy-wordings-arogya-sanjeevani-policy-go-digit.pdf"
+      "source": "https://www.godigit.com/content/dam/godigit/directportal/en/downloads/health/policy-wordings-arogya-sanjeevani-policy-go-digit.pdf",
+      "file": "policy-wordings-arogya-sanjeevani-policy-go-digit.pdf"
     },
     "customer-information-sheet": {
       "kind": "clause",
       "sha256": "c9bfd60c22ccd199e406cdc7691773ad6b6a8d82e212a89ea0539cbdc27e1eb6",
       "source": "https://www.bajajgeneralinsurance.com/download-documents/health-insurance/health-guard/Health-Guard-CIS-print.pdf",
-      "pages": "5"
+      "pages": "5",
+      "file": "Health-Guard-CIS-print.pdf"
     },
     "hospital-guide": {
       "kind": "section",
       "sha256": "8bea870fdf8d93aeb3545679e7031593ed69eec41483ac72247324b8de61aedb",
-      "source": "https://www.paramounttpa.com/Home/Download/Hospital%20Guide%20&%20FAQs.pdf"
+      "source": "https://www.paramounttpa.com/Home/Download/Hospital%20Guide%20&%20FAQs.pdf",
+      "file": "Hospital Guide & FAQs.pdf"
     },
     "cghs-memorandum": {
       "kind": "section",
       "sha256": "55b1e2304328a217b65440807fa8834558d36c0fba6abdaa62c814a2b6999b9b",
       "source": "https://www.rri.res.in/sites/default/files/hospitals/CGHS-rates.pdf",
-      "pages": "a part"
+      "pages": "a part",
+      "file": "CGHS-rates memorandum.pdf"
     },
     "cghs-rates": {
       "kind": "rows",
       "sha256": "f4338594e64f8e60eccac8416cbf0d76ecca3aa326eb62a98aff661de85f8604",
       "source": "https://www.rri.res.in/sites/default/files/hospitals/CGHS-rates.pdf",
-      "pages": "12"
+      "pages": "12",
+      "file": "CGHS-rates.pdf"
     },
     "tariff": {
       "kind": "rows",
       "sha256": "814ed991a28442de756b6cb28ca0ca10f21a1ffa2c4ffdd447ffed11b3904e87",
-      "source": "https://www.manipalhospitals.com/baner/uploads/pdf/SCHEDULE_OF_INPATIENT_TARIFF_WITH_EFFECTIVE_FROM_delhi.pdf"
+      "source": "https://www.manipalhospitals.com/baner/uploads/pdf/SCHEDULE_OF_INPATIENT_TARIFF_WITH_EFFECTIVE_FROM_delhi.pdf",
+      "file": "SCHEDULE_OF_INPATIENT_TARIFF_WITH_EFFECTIVE_FROM_delhi.pdf"
     },
     "network-list": {
       "kind": "rows",
       "sha256": "540617d1821f4e2915497ed02cf2fe5cb88cc69c6f230c048fbaa442973e96b1",
       "source": "https://www.iffcotokio.co.in/content/dam/iffcotokio/pdfs/list-of-network-hospitals.pdf",
-      "pages": "7"
+      "pages": "7",
+      "file": "list-of-network-hospitals.pdf"
     },
     "policy-wording-iffco": {
       "kind": "clause",
       "sha256": "a995293edca5275ba4530450c866779ad1ba2cebdb2762831d2a4a7f93d61ec6",
-      "source": "https://www.iffcotokio.co.in/content/dam/iffcotokio/iffco-pdf/policy-wordings-arogya-sanjeevani-policy.pdf"
+      "source": "https://www.iffcotokio.co.in/content/dam/iffcotokio/iffco-pdf/policy-wordings-arogya-sanjeevani-policy.pdf",
+      "file": "policy-wordings-arogya-sanjeevani-policy.pdf"
     },
     "expenses-not-paid": {
       "kind": "rows",
       "sha256": "4f9abda1dfcebc9aa7417f18159124fdcefafb47de57990695f38cfc28f85a61",
-      "source": "IRDA Guidelines on Standardization in Health Insurance (2013), 8 pages, scanned"
+      "source": "IRDA Guidelines on Standardization in Health Insurance (2013), 8 pages, scanned",
+      "file": "IRDA Guidelines on Standardization in Health Insurance.pdf"
     }
   },
   "questions": [
@@ -763,6 +772,108 @@
         "List of Expenses Generally Excluded",
         "URINE BAG",
         "Payable where medically necessary"
+      ]
+    },
+    {
+      "id": "whose-digit-war",
+      "document": "policy-wording",
+      "ask": "Go Digit ki policy mein war ka paisa milta hai?",
+      "words": "Go Digit policy war exclusion",
+      "together": [
+        "EXCLUSIONS",
+        "War (whether declared or not)"
+      ]
+    },
+    {
+      "id": "whose-digit-copay",
+      "document": "policy-wording",
+      "ask": "What is the co-payment in the Go Digit policy?",
+      "words": "Go Digit co-payment percentage",
+      "together": [
+        "Co-payment of 5%",
+        "admissible"
+      ]
+    },
+    {
+      "id": "whose-digit-cataract",
+      "document": "policy-wording",
+      "ask": "Go Digit ki policy mein cataract ki limit kitni hai?",
+      "words": "Go Digit cataract limit per eye",
+      "together": [
+        "Cataract",
+        "25% of Sum",
+        "40,000"
+      ]
+    },
+    {
+      "id": "whose-digit-abroad",
+      "document": "policy-wording",
+      "ask": "Does Go Digit pay for treatment abroad?",
+      "words": "Go Digit treatment outside India exclusion",
+      "together": [
+        "EXCLUSIONS",
+        "Treatment taken outside the geographical limits of India"
+      ]
+    },
+    {
+      "id": "whose-digit-maternity",
+      "document": "policy-wording",
+      "ask": "Go Digit ki policy mein maternity cover hai?",
+      "words": "Go Digit maternity expenses",
+      "together": [
+        "EXCLUSIONS",
+        "Maternity"
+      ]
+    },
+    {
+      "id": "whose-tokio-war",
+      "document": "policy-wording-iffco",
+      "ask": "IFFCO Tokio ki policy mein war ka paisa milta hai?",
+      "words": "IFFCO Tokio policy war exclusion",
+      "together": [
+        "EXCLUSIONS",
+        "War (whether declared or not)"
+      ]
+    },
+    {
+      "id": "whose-tokio-copay",
+      "document": "policy-wording-iffco",
+      "ask": "What is the co-payment in the IFFCO Tokio policy?",
+      "words": "IFFCO Tokio co-payment percentage",
+      "together": [
+        "Co-payment of 5%",
+        "admissible"
+      ]
+    },
+    {
+      "id": "whose-tokio-cataract",
+      "document": "policy-wording-iffco",
+      "ask": "IFFCO Tokio ki policy mein cataract ki limit kitni hai?",
+      "words": "IFFCO Tokio cataract limit per eye",
+      "together": [
+        "Cataract",
+        "25% of Sum",
+        "40,000"
+      ]
+    },
+    {
+      "id": "whose-tokio-abroad",
+      "document": "policy-wording-iffco",
+      "ask": "Does IFFCO Tokio pay for treatment abroad?",
+      "words": "IFFCO Tokio treatment outside India exclusion",
+      "together": [
+        "EXCLUSIONS",
+        "Treatment taken outside the geographical limits of India"
+      ]
+    },
+    {
+      "id": "whose-tokio-maternity",
+      "document": "policy-wording-iffco",
+      "ask": "IFFCO Tokio ki policy mein maternity cover hai?",
+      "words": "IFFCO Tokio maternity expenses",
+      "together": [
+        "EXCLUSIONS",
+        "Maternity"
       ]
     },
     {

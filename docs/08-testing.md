@@ -50,8 +50,8 @@ npm run build
 
 ## Are the library's answers whole? (T560)
 
-`backend/scripts/eval_library.py` asks 67 questions over nine public documents (`eval_library_questions.json`): two policy wordings,
-the regulator's list of expenses not paid, Customer Information Sheet, TPA guide, CGHS memorandum and rates, a hospital's tariff, a network list; in eight languages; four have
+`backend/scripts/eval_library.py` asks 77 questions over nine public documents (`eval_library_questions.json`): two policy wordings,
+the regulator's list of expenses not paid, Customer Information Sheet, TPA guide, CGHS memorandum and rates, a hospital's tariff, a network list; in eight languages; ten name the insurer, of whom two sell the same product; four have
 no answer. Each says what must stand together in ONE piece: a rate and its column's name, an illness and the waiting period it is
 listed under, an exclusion and that it is one, within what a call shows of a piece (2,500 characters). Run it before and after every change of how documents are read, cut or searched; a change that makes one kind of
 document worse does not ship.

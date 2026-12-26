@@ -14,7 +14,7 @@ Two ways to run it, before and after every change of how documents are read, cut
 
 `<folder>` holds one `<document>.md` for each document: the text that
 gooclaim-common-data-extraction gave. It is not in git: the documents are their publishers'.
-For `search` the library holds each as `<document>.pdf`.
+For `search` the library holds each under its `file` name (another ending is fine).
 A change ships when no kind of document gets worse.
 """
 
@@ -50,13 +50,14 @@ _MARKS = re.compile(r"</?u>|[*|#`]")
 
 @dataclass(frozen=True)
 class Question:
-    """One question; ``together`` is empty when no document answers it."""
+    """One question; ``together`` is empty when no document answers it. ``file``: its document's."""
 
     id: str
     document: str | None
     ask: str
     words: str
     together: tuple[str, ...]
+    file: str = ""
 
 
 @dataclass(frozen=True)
@@ -95,13 +96,28 @@ def load(path: Path = QUESTIONS) -> tuple[dict[str, dict[str, str]], list[Questi
     """The documents (kind, source) and the questions."""
     held = json.loads(path.read_text(encoding="utf-8"))
     questions = [
-        Question(q["id"], q["document"], q["ask"], q["words"], tuple(q["together"]))
+        Question(
+            q["id"],
+            q["document"],
+            q["ask"],
+            q["words"],
+            tuple(q["together"]),
+            held["documents"].get(q["document"], {}).get("file", ""),
+        )
         for q in held["questions"]
     ]
     return held["documents"], questions
 
 
-async def cut(name: str, text: str) -> list[str]:
+@dataclass(frozen=True)
+class Kept:
+    """A piece as the library keeps it: its text, and what it is found by."""
+
+    text: str
+    found_by: str
+
+
+async def cut(name: str, text: str, file_name: str) -> list[Kept]:
     """The pieces the library would keep of this document, cut by the sync's own step."""
     # The app asks for its settings when it is imported. Nothing here connects to anything.
     for setting in ("ENCRYPTION_KEY", "STATE_SECRET", "SVIX_JWT_SECRET", "FIRST_SUPERUSER"):
@@ -117,15 +133,16 @@ async def cut(name: str, text: str) -> list[str]:
     from airweave.domains.sync_pipeline.processors.chunk_embed import (  # noqa: PLC0415
         ChunkEmbedProcessor,
     )
+    from airweave.domains.sync_pipeline.search_context import found_by  # noqa: PLC0415
     from airweave.platform.entities._base import DataSourcesSystemMetadata  # noqa: PLC0415
     from airweave.platform.entities.gooclaim_upload import GooclaimUploadFileEntity  # noqa: PLC0415
 
     entity = GooclaimUploadFileEntity(
         entity_id=name,
         breadcrumbs=[],
-        name=f"{name}.pdf",
+        name=file_name,
         upload_id=name,
-        file_name=f"{name}.pdf",
+        file_name=file_name,
         url=f"gooclaim-upload://eval/{name}.pdf",
         size=len(text),
         file_type="application/pdf",
@@ -138,33 +155,43 @@ async def cut(name: str, text: str) -> list[str]:
     processor = ChunkEmbedProcessor(None, None, None)  # type: ignore[arg-type]
     context: Any = types.SimpleNamespace(logger=types.SimpleNamespace(debug=lambda *_a, **_k: None))
     pieces = await processor._chunk_textual_entities([entity], context)
-    return [piece.textual_representation or "" for piece in pieces]
+    return [
+        Kept(
+            piece.textual_representation or "",
+            found_by(piece),
+        )
+        for piece in pieces
+    ]
 
 
-def by_words(words: str, pieces: Sequence[str]) -> list[int]:
+def by_words(words: str, pieces: Sequence[Kept]) -> list[int]:
     """The pieces by plain keywords (BM25), best first: a stand-in for the search, with no server.
 
     It knows no meaning and no other language. It shows whether shorter pieces are lost in number.
     """
-    bags = [Counter(re.findall(r"\w+", plain(piece))) for piece in pieces]
-    usual = statistics.mean(sum(bag.values()) for bag in bags) or 1.0
     asked = set(re.findall(r"\w+", plain(words)))
+    scores = _bm25(asked, [piece.found_by for piece in pieces])
+    return sorted(range(len(pieces)), key=lambda i: -scores[i])
+
+
+def _bm25(asked: set[str], texts: Sequence[str]) -> list[float]:
+    bags = [Counter(re.findall(r"\w+", plain(text))) for text in texts]
+    usual = statistics.mean(sum(bag.values()) for bag in bags) or 1.0
     rare = {
         word: math.log(1 + (len(bags) - n + 0.5) / (n + 0.5))
         for word in asked
         if (n := sum(word in bag for bag in bags))
     }
-    scores = [
+    return [
         sum(
             weight * bag[word] * 2.2 / (bag[word] + 1.2 * (0.25 + 0.75 * bag.total() / usual))
             for word, weight in rare.items()
         )
         for bag in bags
     ]
-    return sorted(range(len(pieces)), key=lambda i: -scores[i])
 
 
-def of_pieces(questions: Sequence[Question], pieces: dict[str, list[str]]) -> list[Outcome]:
+def of_pieces(questions: Sequence[Question], pieces: dict[str, list[Kept]]) -> list[Outcome]:
     """Each question with an answer: does one piece hold it, and how long is the shortest?"""
     outcomes = []
     every = [(name, piece) for name, of_one in pieces.items() for piece in of_one]
@@ -172,9 +199,9 @@ def of_pieces(questions: Sequence[Question], pieces: dict[str, list[str]]) -> li
         if question.document not in pieces:
             continue
         sizes = [
-            len(p)
+            len(p.text)
             for p in pieces[question.document]
-            if holds(p[:SEEN_ON_A_CALL], question.together)
+            if holds(p.text[:SEEN_ON_A_CALL], question.together)
         ]
         order = by_words(question.words, [piece for _, piece in every])
         at = next(
@@ -182,7 +209,7 @@ def of_pieces(questions: Sequence[Question], pieces: dict[str, list[str]]) -> li
                 place
                 for place, i in enumerate(order, 1)
                 if every[i][0] == question.document
-                and holds(every[i][1][:SEEN_ON_A_CALL], question.together)
+                and holds(every[i][1].text[:SEEN_ON_A_CALL], question.together)
             ),
             None,
         )
@@ -206,7 +233,7 @@ async def of_search(questions: Sequence[Question], search: Search, tier: str) ->
                 i
                 for i, (name, text) in enumerate(hits, 1)
                 if question.document
-                and question.document in name
+                and Path(name).stem == Path(question.file).stem
                 and holds(text[:SEEN_ON_A_CALL], question.together)
             ),
             None,
@@ -287,7 +314,8 @@ async def _pieces(folder: Path) -> str:
         if hashlib.sha256(text).hexdigest() != document["sha256"]:
             raise SystemExit(f"{name}.md is not the text these questions were written on")
     pieces = {
-        name: await cut(name, (folder / f"{name}.md").read_text(encoding="utf-8")) for name in kinds
+        name: await cut(name, (folder / f"{name}.md").read_text(encoding="utf-8"), kind["file"])
+        for name, kind in kinds.items()
     }
     count = ", ".join(f"{name} {len(p)}" for name, p in pieces.items())
     return report("one piece holds the answer", of_pieces(questions, pieces), kinds) + (

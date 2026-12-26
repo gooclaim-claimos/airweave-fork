@@ -118,6 +118,10 @@ schema base_entity {
         field data_sources_system_metadata_page_end type int {
             indexing: attribute | summary
         }
+        # Gooclaim (T560): what the document opens with, in its own words: whose policy it is.
+        field data_sources_system_metadata_document_opening type string {
+            indexing: summary
+        }
 
         # =============================================================================
         # Access Control Fields (flattened from AccessControl model)
@@ -139,6 +143,15 @@ schema base_entity {
         # The chunk text (this is what gets embedded and searched)
         field textual_representation type string {
             indexing: index | summary
+            index: enable-bm25
+        }
+
+        # Gooclaim (T560): the chunk text under what it is found by (its document's name and
+        # opening, a line in English for another script). Searched, never returned: an answer
+        # quotes textual_representation. ONE field, so that an insurer's name counts the same
+        # for a chunk that says it as for one that does not.
+        field search_text type string {
+            indexing: index
             index: enable-bm25
         }
 
@@ -200,7 +213,7 @@ schema base_entity {
 
     # Default fieldset used by userInput() / unspecified text search
     fieldset default {
-        fields: textual_representation, payload
+        fields: textual_representation, search_text, payload
     }
 
     # Note: We use Vespa's default summary (no explicit document-summary)
@@ -248,9 +261,10 @@ schema base_entity {
         # much as "maternity": "Is maternity covered?" found no maternity clause in the
         # top 10. Measured on the dev library (22 questions): top 5 19→22 keyword,
         # 20→22 hybrid; first place 15→19 / 15→20.
+        # search_text since T560; a chunk stored before has none, and is ranked by its text.
         # -----------------------------------------------------------------------
         function keyword_score() {
-            expression: bm25(textual_representation)
+            expression: max(bm25(search_text), bm25(textual_representation))
         }
     }
 

@@ -88,6 +88,7 @@ Gooclaim changes, by area:
 | AWS S3 source | New source `s3` (also S3-compatible stores), with Bedrock-style `.metadata.json` sidecars | `platform/sources/s3.py` |
 | Tables | A long table is cut between its rows; every piece has its title and column names (T560) | `platform/chunkers/tables.py`, `document.py` |
 | Clauses, sections, questions | Text is cut at its headings and numbered clauses; every piece says what it stands under (T560) | `platform/chunkers/sections.py`, `pages.py`, `paid.py` |
+| Whose document it is | A piece is searched and embedded under its document's name and opening, and a line in English if it is in another script; none of it is in the text an answer quotes (T560) | `domains/sync_pipeline/search_context.py`, `vespa/app/schemas/base_entity.sd` (`search_text`) |
 | Pages and citations | OCR records where each page begins; chunks carry `page_start` / `page_end`; `GET /entities/{id}/content` and `/original` are scoped to collections the caller may read | `domains/ocr/pages.py`, `vespa/app/schemas/base_entity.sd`, `endpoints/entities.py` |
 | Field rename | Vespa and search fields `airweave_system_metadata_*` → `data_sources_system_metadata_*` | `vespa/app/schemas/*.sd`, search and destination code |
 | Limits | `API_REQUEST_BODY_SIZE_LIMIT` 10 MiB → 50 MiB, matching the UI's per-file cap | `core/config/settings.py` |

@@ -44,6 +44,10 @@ class SearchSystemMetadata(BaseModel):
     # Gooclaim: the page(s) the chunk came from — None when unknown.
     page_start: Optional[int] = Field(default=None, description="First page of the chunk.")
     page_end: Optional[int] = Field(default=None, description="Last page of the chunk.")
+    # Gooclaim: a file's name often does not say whose policy it is; its first lines do.
+    document_opening: Optional[str] = Field(
+        default=None, description="What the document opens with, in its own words."
+    )
 
     def to_md(self) -> str:
         """Render the system metadata as markdown."""

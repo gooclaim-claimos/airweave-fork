@@ -18,11 +18,16 @@ sys.modules["eval_library"] = ev
 _spec.loader.exec_module(ev)
 
 KINDS = {"tariff": {"kind": "rows"}, "policy": {"kind": "clause"}}
-OXYGEN = ev.Question("oxygen", "tariff", "Oxygen?", "oxygen", ("Triple", "OXYGEN PER HOUR", "600"))
+OXYGEN = ev.Question("oxygen", "tariff", "Oxygen?", "oxygen", ("Triple", "OXYGEN PER HOUR", "600"), "tariff.pdf")
 HERNIA = ev.Question("hernia", "policy", "Hernia?", "hernia", ("24 Months", "Hernia"))
 NOTHING = ev.Question("mri", None, "MRI?", "mri", ())
 WITH_NAMES = "| Item | **Triple** |\n| --- | --- |\n| OXYGEN  PER HOUR | 600 |"
 WITHOUT_NAMES = "| OXYGEN PER HOUR | 600 |"
+
+
+def _kept(*texts: str) -> list:
+    """Pieces that are found by their own words alone."""
+    return [ev.Kept(text, text) for text in texts]
 
 
 def test_a_rate_without_its_columns_name_is_half_an_answer() -> None:
@@ -47,7 +52,7 @@ def test_a_number_inside_another_is_not_the_answer(part: str, piece: str, there:
 
 def test_a_document_left_in_one_piece_does_not_win() -> None:
     """🔴 It scored 50 of 50 (review, 2026-12-26): nobody is shown all of it."""
-    whole = {"tariff": ["x " * ev.SEEN_ON_A_CALL + WITH_NAMES]}
+    whole = {"tariff": _kept("x " * ev.SEEN_ON_A_CALL + WITH_NAMES)}
     assert not ev.of_pieces([OXYGEN], whole)[0].whole
 
 
@@ -57,7 +62,10 @@ def test_a_mark_that_is_the_answer_is_looked_for() -> None:
 
 
 def test_an_answer_over_two_pieces_is_not_whole() -> None:
-    pieces = {"tariff": [WITH_NAMES], "policy": ["24 Months waiting period", "12. Hernia"]}
+    pieces = {
+        "tariff": _kept(WITH_NAMES),
+        "policy": _kept("24 Months waiting period", "12. Hernia"),
+    }
     oxygen, hernia = ev.of_pieces([OXYGEN, HERNIA, NOTHING], pieces)
     assert oxygen.whole and oxygen.size == len(WITH_NAMES)
     assert not hernia.whole
@@ -74,7 +82,7 @@ async def test_the_search_is_asked_as_our_services_ask_it() -> None:
         query = json.loads(request.content)["query"]
         asked.append((request.url.path, query, request.headers.get("X-Organization-ID")))
         # The first holds the answer's words, and is another document.
-        first = [("guide.pdf", WITH_NAMES)] + [("tariff.pdf", WITHOUT_NAMES)] * 3
+        first = [("guide.pdf", WITH_NAMES)] + [("tariff.md", WITHOUT_NAMES)] * 3
         hits = [*first, ("tariff.pdf", WITH_NAMES)] if "xygen" in query else []
         return httpx.Response(
             200, json={"results": [{"name": n, "textual_representation": h} for n, h in hits]}
@@ -104,8 +112,15 @@ def test_every_question_names_a_document_we_know_and_what_must_stand_together() 
 
 
 def test_a_piece_is_placed_by_its_keywords() -> None:
-    pieces = ["the ambulance waits", "oxygen per hour for a ward", "oxygen " + "word " * 300]
+    pieces = _kept("the ambulance waits", "oxygen per hour for a ward", "oxygen " + "word " * 300)
     assert ev.by_words("oxygen per hour", pieces)[0] == 1
-    oxygen, hernia = ev.of_pieces([OXYGEN, HERNIA], {"tariff": [WITH_NAMES], "policy": ["x"]})
+    oxygen, hernia = ev.of_pieces([OXYGEN, HERNIA], {"tariff": _kept(WITH_NAMES), "policy": _kept("x")})
     assert oxygen.by_words == 1 and hernia.by_words is None
     assert "in the first 4 for 1" in ev.report("pieces", [oxygen, hernia], KINDS)
+
+
+def test_a_piece_is_found_by_the_name_of_its_document() -> None:
+    """The name counts once: a piece that says it too is not placed before the answer."""
+    said = ["12. War is not paid", "Go Digit Insurance, Go Digit"]
+    pieces = [ev.Kept(text, f"{name} {text}") for name in ("iffco", "go digit") for text in said]
+    assert ev.by_words("go digit war", pieces)[0] == 2

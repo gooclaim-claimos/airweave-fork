@@ -28,6 +28,7 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 | `ANTHROPIC_API_KEY` | `None` | **yes** | Gateway virtual key. If no provider in the chain has a key, classic and agentic search return 503 |
 | `ANTHROPIC_GATEWAY_MODEL` *(env)* | `knowledge.answer` with `ANTHROPIC_BASE_URL`, else the model spec's name | — | The task name `knowledge.answer`; the key turns it into a model, set in the Console (AI Control Center). The gateway refuses a model the key is not granted |
 | `OCR_GATEWAY_MODEL` *(env)* | `knowledge.read` | — | The task name `knowledge.read` |
+| `DESCRIBE_GATEWAY_MODEL` *(env)* | — (off) | — | The task that writes an English line for pieces in another script: `knowledge.describe`. Set it only when the service's LiteLLM key has the task: else each such sync logs an error and goes on without the lines |
 | `RELEVANCE_GATEWAY_MODEL` *(env)* | `knowledge.answer` | — | The task the relevance gate of classic search asks for |
 | `LLM_FALLBACK_CHAIN` | `None` → `together:…, anthropic:…` | — | Comma-separated `provider:model`. With no Together key, only Anthropic is used |
 | `LLM_GATEWAY_URL` *(env)* | unset | **yes** | Enables OCR through the gateway's `/v1/ocr` (no `MISTRAL_API_KEY` needed) and the classic-search relevance gate |

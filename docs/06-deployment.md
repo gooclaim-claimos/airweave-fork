@@ -86,6 +86,10 @@ The frontend is a built image (`frontend/Dockerfile`, which runs `vite build`, s
 renaming or retyping fields needs a reindex (a re-sync of every collection). Run
 `vespa-init` again after copying the new `vespa/app`.
 
+🔴 The schema goes BEFORE the backend that writes its new fields: Vespa refuses a document with a field it does not know, and every
+sync fails. Going back, the backend first. `search_text` and `document_opening` (T560) are empty until a library is read again
+([07](07-operations.md)); until then its pieces are ranked by their own text, as before.
+
 ## Rollback
 
 - Backend: restore the backed-up directory and recreate `backend temporal-worker`.

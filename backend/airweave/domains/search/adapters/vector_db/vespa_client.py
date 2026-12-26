@@ -521,6 +521,7 @@ class VespaVectorDB:
             original_entity_id=fields.get("data_sources_system_metadata_original_entity_id") or "",
             page_start=fields.get("data_sources_system_metadata_page_start"),
             page_end=fields.get("data_sources_system_metadata_page_end"),
+            document_opening=fields.get("data_sources_system_metadata_document_opening"),
         )
 
     def _extract_access_control(self, fields: Dict[str, Any]) -> SearchAccessControl:
