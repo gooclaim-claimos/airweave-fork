@@ -9,9 +9,15 @@ deploy; changes are deployed by hand from the `release/dev` branch.
 The Helm charts in `helm/datasources-*` (and their ExternalSecret / ingress templates)
 describe an earlier Kubernetes setup. Nothing runs on them today.
 
-The checkout on the instance may differ from the repository: its compose file and
-`.env` are the live ones (for example the Temporal namespace). Never copy the repo's
-compose file over the live one; apply a compose change by editing the live file.
+The compose file is the same on the instance and here. What differs between the two is in the
+instance's `.env` (`TEMPORAL_NAMESPACE`, the images, the keys). Never edit the live compose file:
+change it here and copy it with the code. Before a new one is used, compare what it means for that
+`.env`, and look at every line that changed (the output holds keys: keep it off the screen and off disk):
+
+```bash
+diff <(docker compose --env-file ../.env -f docker-compose.yml config | sha256sum) \
+     <(docker compose --env-file ../.env -f docker-compose.new.yml config | sha256sum)
+```
 
 ## The env file rule
 

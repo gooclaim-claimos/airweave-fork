@@ -42,6 +42,7 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 | `SERVICE_ACCOUNT_SECRET` | empty | with `DOCUMENT_READING_URL` | The secret of the service account `document-library`. A secret: never in a file of this repo |
 
 With the first set and one of the others missing, the backend and the worker do not start.
+`GOOCLAIM_AUTH_HOST` in `.env` is the address compose gives the name `gooclaim-auth-host` (empty: this machine).
 
 ### Keys that must stay unset
 
@@ -94,7 +95,7 @@ Billing (`STRIPE_*`), Auth0 (`AUTH0_*`) and email (`RESEND_*`) stay unset.
 
 `docker/docker-compose.yml` sets these on the backend and worker regardless of `.env`:
 `POSTGRES_HOST=postgres`, `REDIS_HOST=redis`, `VESPA_URL=http://vespa`, `VESPA_PORT=8081`,
-`TEMPORAL_HOST=temporal`, `TEMPORAL_PORT=7233`, `TEMPORAL_NAMESPACE=default`,
+`TEMPORAL_HOST=temporal`, `TEMPORAL_PORT=7233`,
 `SVIX_URL=http://svix:8071`, `SVIX_JWT_SECRET=${SVIX_JWT_SECRET}`, `AUTH_ENABLED=false`
 (backend), `TEMPORAL_TASK_QUEUE=airweave-sync-queue` (worker), and
 `ENVIRONMENT=${ENVIRONMENT:-local}`.

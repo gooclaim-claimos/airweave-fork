@@ -60,6 +60,8 @@ services:
     # Enable host.docker.internal on Linux (needed for webhook e2e tests)
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      # Gooclaim: gooclaim-auth gives the token for reading PDFs; no DNS knows the name
+      - "gooclaim-auth-host:${GOOCLAIM_AUTH_HOST:-host-gateway}"
     # These variables override any from .env file
     # Required for container networking (services refer to container names, not localhost)
     environment:
@@ -75,7 +77,7 @@ services:
       # Temporal configuration
       - TEMPORAL_HOST=temporal
       - TEMPORAL_PORT=7233
-      - TEMPORAL_NAMESPACE=default
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - AUTH_ENABLED=false
       # Svix configuration
       - SVIX_URL=http://svix:8071
@@ -245,7 +247,7 @@ services:
       # Temporal configuration
       - TEMPORAL_HOST=temporal
       - TEMPORAL_PORT=7233
-      - TEMPORAL_NAMESPACE=default
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=airweave-sync-queue
       # Svix configuration
       - SVIX_URL=http://svix:8071
@@ -281,6 +283,7 @@ services:
     # `gooclaim-auth-host`.
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      - "gooclaim-auth-host:${GOOCLAIM_AUTH_HOST:-host-gateway}"
     entrypoint: [ "python", "-m", "airweave.domains.temporal.worker" ]
     depends_on:
       postgres:
@@ -302,6 +305,9 @@ services:
     volumes:
       - vespa_data:/opt/vespa/var
       - ../vespa/app:/app
+    environment:
+      # Gooclaim: config server heap capped (default up to 2 GB)
+      - VESPA_CONFIGSERVER_JVMARGS=${VESPA_CONFIGSERVER_JVMARGS:--Xms128m -Xmx512m}
     healthcheck:
       # Check config server is up (basic health for startup)
       test: [ "CMD", "curl", "-f", "http://localhost:19071/state/v1/health" ]
