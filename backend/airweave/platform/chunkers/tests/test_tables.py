@@ -204,9 +204,20 @@ def test_a_title_on_two_pages_is_no_running_head() -> None:
     text = "\n\n\f\n\n".join(page.format(ward) for ward in ("ICU", "OPD", "ICU"))
     last = tables.cut(text)[-1].text
     assert "OPD" not in last and last.count("## ICU charges") == 1
-    in_turn = "\n\n\f\n\n".join(page.format(ward) for ward in ("ICU", "OPD") * 3)
-    for piece in tables.cut(in_turn):
-        assert ("ICU" in piece.text) != ("OPD" in piece.text)
+    for written in (page, page.replace("## {0} charges", "**{0} charges**")):
+        in_turn = "\n\n\f\n\n".join(written.format(ward) for ward in ("ICU", "OPD") * 3)
+        for piece in tables.cut(in_turn):
+            assert ("ICU" in piece.text) != ("OPD" in piece.text)
+
+
+@pytest.mark.parametrize("names", ["|  |  |  |", "| Col1 | Col2 | Col3 |", "| Unnamed: 0 |  |  |"])
+def test_names_that_say_nothing_do_not_prove_one_table(names: str) -> None:
+    rule = "| --- | --- | --- |"
+    pieces = tables.cut(
+        f"## ICU charges\n\n{names}\n{rule}\n| ICU CHARGES |  |  |\n| Bed | 9 | 8 |\n\n\f\n\n"
+        f"{names}\n{rule}\n| Consultation | 700 | 900 |"
+    )
+    assert "ICU" not in pieces[-1].text
 
 
 def test_a_heading_at_the_foot_of_a_page_is_not_the_note_of_the_table_over_it() -> None:

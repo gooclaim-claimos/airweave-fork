@@ -48,6 +48,7 @@ _DASHES = re.compile(r":?-+:?")
 _NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
 _YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
 _PAGE_NUMBER = re.compile(r"\W*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\W*$", re.IGNORECASE)
+_STAND_IN = re.compile(r"(?:col(?:umn)?|unnamed)\W*\d*$", re.IGNORECASE)
 _NOTHING = frozenset({"", "nil", "na", "none"})  # without their dots and dashes
 _NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
 
@@ -135,6 +136,12 @@ class Table:
     def columns(self) -> int:
         """How many columns it has."""
         return len(self.names[0].cells)
+
+    @property
+    def says_names(self) -> list[str]:
+        """Every name; none when a parser put a stand-in ("Col1") or nothing where they were."""
+        names = [cell for line in self.names if not line.is_rule for cell in line.cells]
+        return names if any(cell and not _STAND_IN.match(cell) for cell in names) else []
 
 
 @dataclass(frozen=True)
@@ -266,17 +273,13 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
 def _running(text: str) -> frozenset[str]:
     """Heads and feet of pages: at the edge of most pages, of three at least. A title is on one.
 
-    A heading may come back ("## ICU charges" on every other page): it must be on nearly all.
+    Nearly all of them: "ICU charges" may come back on every other page, and is a title.
     """
     pages = [
         [line for raw in page.splitlines() if (line := raw.strip())] for page in text.split("\f")
     ]
     on = Counter(line for page in pages for line in {*page[:2], *page[-2:]} if line[0] != "|")
-    return frozenset(
-        line
-        for line, count in on.items()
-        if count >= max(3, len(pages) * (0.8 if line[0] == "#" else 0.5))
-    )
+    return frozenset(line for line, count in on.items() if count >= max(3, len(pages) * 0.8))
 
 
 def _goes_on(before: Table, table: Table, between: str, running: frozenset[str]) -> bool:
@@ -294,7 +297,7 @@ def _goes_on(before: Table, table: Table, between: str, running: frozenset[str])
         for line in between.splitlines()
     ):
         return False
-    if [line.cells for line in table.names] == [line.cells for line in before.names]:
+    if before.says_names and table.says_names == before.says_names:
         return True
     last = next((row.serial for row in reversed(before.rows) if not row.is_alone), None)
     return last is not None and table.names[0].serial == last + 1
@@ -302,7 +305,7 @@ def _goes_on(before: Table, table: Table, between: str, running: frozenset[str])
 
 def _named(table: Table, before: Table) -> Table:
     """With the names of the page before; a first line that is a row goes back to the rows."""
-    if [line.cells for line in table.names] == [line.cells for line in before.names]:
+    if table.says_names == before.says_names:
         return table
     rows = tuple(line for line in table.names if not line.is_rule) + table.rows
     return Table(before.names, rows, table.start, table.end)
