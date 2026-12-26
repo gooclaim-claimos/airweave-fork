@@ -68,7 +68,7 @@ Every API request sets the gateway tenant to the request's organization
    between, and its serial numbers go on (26, 27). A wrong name is worse than none. The text between tables is cut at its headings
    and numbered clauses (`sections.py`): what belongs together stays together up to 1,500 characters, small neighbours are joined, and
    the headings a piece stands under are written over it ("D. EXCLUSIONS › II. SPECIFIC EXCLUSIONS"), only where the numbering proves
-   them. Page numbers and running heads are taken out. A document with fewer than three headings goes to the semantic chunker (about
+   them; what is paid and what is not never stand under each other. Page numbers and running heads are taken out. A document with fewer than three headings goes to the semantic chunker (about
    512 tokens a piece). A table written as HTML is not seen.
 7. Embedding through `OPENAI_BASE_URL`, write to Vespa with
    `data_sources_system_metadata_page_start` / `_page_end`.

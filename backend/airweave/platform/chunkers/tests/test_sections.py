@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import random
+import re
+
 import pytest
 
 from airweave.platform.chunkers import sections
@@ -133,12 +136,40 @@ COVER = f"# C. BENEFITS\n\n## 1. Hospital\n\n{SAY * 9}\n\n## 2. Ambulance\n\n{SA
         f"GENERAL EXCLUSIONS\n\n{SAY * 9}Mine",
         f"## GENERAL EXCLUSIONS\n\n{SAY * 9}Mine",
         f"**1.** War. {SAY * 9}Mine",
+        f"| D. EXCLUSIONS |\n| --- |\n\n{SAY * 9}Mine",
+        f"Exclusions\n\n{SAY * 9}Mine",
+        f"Exclusions\n\n## 3. War\n\n{SAY * 9}Mine",
+        f"EXCLUSIONS (what we do not pay)\n\n{SAY * 9}Mine",
+        f"**Not payable:**\n\n{SAY * 9}Mine",
+        f"## 3. Kinds\n\nA. One\nB. Two\nC. Three\n\nD. EXCLUSIONS\n\n## 4. War\n\n{SAY * 9}Mine",
+        f"## What we do not pay\n\n{SAY * 9}Mine",
+        f"## Waiting periods\n\n{SAY * 9}Mine",
+        f"## 3. EXCLUSIONS\n\n{SAY * 9}Mine",
+        f"## 3. EXCLUSIONS\n\n## 4. War\n\n{SAY * 9}Mine",
+        f"**I. EXCLUSIONS**\n\n{SAY * 9}Mine",
     ],
 )
 def test_an_exclusion_never_stands_under_the_benefits(after: str) -> None:
     """🔴 Each of these did (review, 2026-12-26): the chapter's own heading was not read as one."""
     piece = _with(COVER + after, "Mine")
     assert "BENEFITS" not in piece and "Ambulance" not in piece
+
+
+def test_a_benefit_never_stands_under_the_exclusions() -> None:
+    for title in ("Benefits", "## 3. OPTIONAL COVERS", "**What is covered**"):
+        assert "EXCLUSIONS" not in _with(f"{HEAD}{title}\n\n{SAY * 20}Mine", "Mine"), title
+
+
+def test_a_table_of_contents_is_over_nothing() -> None:
+    names = "\n\n".join(f"## {n}. {t}" for n, t in enumerate(("Covers", "Limits", "Exclusions"), 1))
+    text = f"{names}\n\n\f\n\n{SAY * 30}Mine"
+    assert "Exclusions" not in _with(text, "Mine")
+
+
+def test_lines_in_capitals_are_joined() -> None:
+    text = f"# A. ONE\n\n## 1. x\n\n{SAY}\n\n## 2. y\n\n{SAY}\n\n" + "SOME WORDS HERE\n" * 3000
+    pieces = _pieces(text)
+    assert len(pieces) < 100 and sum(p.text.count("SOME WORDS") for p in pieces) == 3000
 
 
 @pytest.mark.parametrize("next_one", ["## EXCLUSIONS", "# Exclusions", "## What we do not cover"])
@@ -277,3 +308,43 @@ def test_a_running_line_is_at_the_edge_of_nearly_every_page() -> None:
     assert "Good Hospital" in running and "Page 9 of 6" in running and "Words a" not in running
     in_turn = Running("\f".join(["## ICU charges\nx", "## OPD charges\ny"] * 4))
     assert "## ICU charges" not in in_turn and not Running("\f".join(["a\nb"] * 5)).is_number(0)
+
+
+PAID = ("Benefits", "What is covered", "Coverage", "Section B: Benefits", "Optional Covers")
+NOT_PAID = ("Exclusions", "What is not covered", "What we do not pay", "Items not payable")
+WRITTEN = ("# {}", "## {}", "### {}", "**{}**", "{}", "{}:", "| {} |  |\n| --- | --- |", "## <u>{}</u>")
+
+
+def _policy(pick: random.Random) -> str:
+    """Chapters of covers and of exclusions, their headings written, spoilt or lost as parsers do."""
+    chapters, numbers, points = pick.choice(("A.", "I.", "1.", "")), pick.random() < 0.4, 0
+    usual, clause = pick.choice(WRITTEN[:4]), pick.choice(("## {}. War", "### {}. War", "**{}.**"))
+    said = []
+    sides = [("paid", PAID), ("none", NOT_PAID), ("paid", PAID)][:: pick.choice((1, -1))]
+    for number, (side, names) in enumerate(sides[: pick.randint(2, 3)]):
+        label = {"A.": "ABC"[number] + ". ", "I.": "I" * (number + 1) + ". ", "": ""}
+        name = label.get(chapters, f"{number + 1}. ") + pick.choice(names)
+        heading = pick.choice((usual, usual, pick.choice(WRITTEN))).format(name)
+        said.append(pick.choice((heading, heading.upper(), heading, "\f\n\n\f")))
+        points = points if numbers else 0
+        for _ in range(pick.randint(1, 4)):
+            points += 1
+            said += [clause.format(points), f"{SAY * pick.choice((1, 5, 14, 25))}<{side}>"]
+            said += ["\f"] * (pick.random() < 0.15)
+    return "\n\n".join(said)
+
+
+def test_what_is_paid_and_what_is_not_never_stand_under_each_other() -> None:
+    """🔴 The worst fault there is: an exclusion read as a cover. Before the guard, about one in 13 of such policies had it."""
+    pick, named = random.Random(560), 0
+    for _ in range(1500):
+        text = _policy(pick)
+        outline = sections.Outline(text)
+        for piece in outline.cut(text, 0, len(text)):
+            chain = outline.at(piece.start)
+            over = [h.title for h in chain if h.start < piece.start]
+            sides = {sections._side(title) for title in over} - {""}
+            named += bool(sides)
+            for side in re.findall("<(paid|none)>", piece.text):
+                assert sides <= {"paid" if side == "paid" else "not paid"}, (over, text)
+    assert named > 1000  # and the guard is not passed by writing nothing

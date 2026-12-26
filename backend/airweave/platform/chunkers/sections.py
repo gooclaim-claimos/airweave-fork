@@ -17,7 +17,8 @@ them (a letter, a page of plain text) is left to the semantic chunker, as all we
 only on proof, which is the numbering: "7." after "6." stands where "6." does; "1." begins a list
 under what is there. Where a number does not follow, a page had nothing on it, or a line looks like
 a chapter that the parser did not mark, a heading may be missing: nothing is written over what
-comes, up to the next heading that says where it is.
+comes, up to the next heading that says where it is. And one guard over all of it: what is paid and
+what is not paid never stand under each other, whatever the numbers say.
 """
 
 from __future__ import annotations
@@ -50,11 +51,20 @@ _NUMBER = re.compile(
     r"\(?(?:(\d{1,3}(?:\.\d{1,3})+)[.):]?(?=\s)|(\d{1,3}|[ivxl]{1,6}|[a-z])[.):](?!\d))",
     re.IGNORECASE,
 )
-#: An unnumbered heading with one of these begins a chapter of its own, whatever stands over it.
+#: A short line with one of these may begin a chapter of its own, whatever stands over it.
 _CHAPTER = re.compile(
-    r"\b(?:exclu|benefit|cover|condition|definition|claim|premium|schedule|grievance|general)",
+    r"\b(?:exclu|benefit|cover|condition|definition|claim|premium|schedule|grievance|general"
+    r"|waiting|payable|limit|not\b|what we)",
     re.IGNORECASE,
 )
+_NOT_PAID = re.compile(
+    r"\bexclu|\bnon-?\s?(?:payable|admissible)|\binadmissible"
+    r"|\bnot\s+(?:be\s+)?(?:cover|pa(?:y|id)|admissible|reimburs)",
+    re.IGNORECASE,
+)
+_PAID = re.compile(r"\bbenefits?\b|\bcover(?:s|age|ages|ed)?\b|\bpayable\b", re.IGNORECASE)
+#: A chapter's name is short.
+WORDS = 7
 _FENCE = ("```", "~~~")
 _BUILDER = frozenset({"# Metadata", "# Content"})  # written by the text builder over every document
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50}
@@ -142,8 +152,7 @@ class Outline:
         unread = _unread(text)
         seen: dict[str, tuple[int, ...]] = {}
         points: set[tuple[str, tuple[int, ...]]] = set()  # of a list in the text, since a heading
-        bare = False  # no text since the last heading
-        in_a_row = 0  # unnumbered headings with no text between: the names of a table's columns
+        run: list[str] = []  # how the headings before are numbered, with no text between
         for line in _lines(text):
             said = line.text.strip()
             while unread and unread[0] <= line.start:
@@ -154,20 +163,26 @@ class Outline:
             heading = _heading(line, last)
             if heading is None:
                 numbered = _numbering(said, last)
-                if _may_be_a_chapter(said, numbered, points, last):
+                # Three headings of a kind and no text: a table of contents, and it ends here.
+                is_contents = len(run) >= HEADINGS and len(set(run[-HEADINGS:])) == 1
+                if is_contents or _may_be_a_chapter(said, numbered, points, last):
                     self._headings.append(Heading(line.start, "", 0))
                     points.clear()
                 points.add(numbered)
-                in_a_row, bare = 0, False
+                run = []
                 continue
             points.clear()
-            in_a_row = 0 if heading.style else in_a_row + 1
-            is_bare, bare = bare, True
-            if in_a_row >= HEADINGS:
+            run.append(heading.style)
+            if run[-HEADINGS:] == [""] * HEADINGS:  # the names of a table's columns
                 self._headings.append(Heading(line.start, "", 0))
                 continue
-            self._headings.append(_placed(heading, last, seen.get(heading.style), is_bare))
+            placed = _placed(heading, last, seen.get(heading.style), is_bare=len(run) > 1)
+            if any(_disagree(heading.title, over.title) for over in placed.over):
+                placed = replace(placed, over=())  # what was open stays so: "II." may follow "I."
+            self._headings.append(placed)
             seen[heading.style] = heading.value
+            if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
+                run = []
 
     def cut(self, text: str, start: int, end: int) -> list[Piece]:
         """``text[start:end]`` in pieces, each under its headings."""
@@ -260,31 +275,42 @@ def _may_be_a_chapter(
     last: Heading | None,
 ) -> bool:
     """Whether a line the parser did not mark looks like a heading: what comes may be under it."""
+    if said.startswith("|"):  # a title in a box
+        cells = [cell for cell in said.strip("|").split("|") if cell.strip()]
+        said = cells[0].strip() if len(cells) == 1 else ""
     title = _plain(said)
-    if (
-        last is None
-        or not title
-        or said in _BUILDER
-        or said.startswith(("|", ">", "-", "•", "```", "~~~"))
-    ):
+    if last is None or not title or said in _BUILDER or said.startswith((">", "```", "~~~")):
         return False
+    is_short = len(title) <= HEADING and title[-1] not in ".;,"
+    if is_short and any(_disagree(title, heading.title) for heading in last.chain):
+        return True
+    if is_short and title[0].isupper() and len(title.split()) <= WORDS and _CHAPTER.search(title):
+        return True
     style, value = numbered
     before = (style, (*value[:-1], value[-1] - 1)) if value else None
-    if before in points:  # one more of a list
+    if before in points or said.startswith(("-", "•")):  # one more of a list
         return False
-    if style == "part":
-        return len(title) <= HEADING and title[-1] not in ".;,"
     is_bold = said.startswith("**") and said.endswith("**") and said.count("**") == 2
-    if len(title) <= HEADING and title[-1] not in ".;,":
-        if title.isupper() and sum(map(str.isalpha, title)) > 3:
-            return True
-        if is_bold and (title[-1] != ":" or _CHAPTER.search(title)):
-            return True
+    is_capital = title.isupper() and sum(map(str.isalpha, title)) > 3
+    if is_short and (
+        style == "part"
+        or is_capital
+        or (is_bold and title[-1] != ":" and len(title.split()) <= 2 * WORDS)
+    ):
+        return True
     # "2. Structure of rates" after the heading "1. New rates", when no "1." of a list was here.
-    before = (style, (*value[:-1], value[-1] - 1)) if value else None
-    return before is not None and any(
-        (heading.style, heading.value) == before for heading in (*last.open, last)
-    )
+    return any((heading.style, heading.value) == before for heading in (*last.open, last))
+
+
+def _disagree(one: str, other: str) -> bool:
+    """Whether one speaks of what is paid and the other of what is not."""
+    return {_side(one), _side(other)} == {"paid", "not paid"}
+
+
+def _side(title: str) -> str:
+    if _NOT_PAID.search(title):
+        return "not paid"
+    return "paid" if _PAID.search(title) else ""
 
 
 def _numbering(title: str, last: Heading | None) -> tuple[str, tuple[int, ...]]:
@@ -356,9 +382,7 @@ def _by_number(
         under = _chain_of(
             around, lambda h: h.level < new.level or (h.level == new.level and bool(h.style))
         )
-        # Beside, not under: "## 2. EXCLUSIONS" and "## A. OPTIONAL COVERS".
-        is_beside = bool(under) and under[-1].level == new.level and _CHAPTER.search(new.title)
-        return new if is_beside else replace(new, over=under, open=under)
+        return replace(new, over=under, open=under)
     if before and new.value == _next(before):
         # Numbers that run on through the document: "19." under the next chapter, after "18.".
         larger = _chain_of(around, lambda h: h.level < new.level)
@@ -417,8 +441,14 @@ def _is_one(sections: Sequence[_Section]) -> bool:
     """Whether these fit one piece, and what is over the first is over all."""
     over = _parents(sections[:1])
     return sum(section.size for section in sections) <= WHOLE and all(
-        section.chain[: len(over)] == over and not section.after_a_gap for section in sections[1:]
+        section.chain[: len(over)] == over and (not section.after_a_gap or _is_free(sections))
+        for section in sections[1:]
     )
+
+
+def _is_free(sections: Sequence[_Section]) -> bool:
+    """Whether none of these stands under a heading, nor is one: nothing can be told wrongly."""
+    return not any(section.chain for section in sections)
 
 
 def _parents(group: Sequence[_Section]) -> tuple[Heading, ...]:
@@ -432,7 +462,11 @@ def _joined(groups: list[list[_Section]]) -> Iterator[list[_Section]]:
     now: list[_Section] = []
     for group in groups:
         size = sum(section.size for section in (*now, *group))
-        if now and (size > JOINED or group[0].after_a_gap or _parents(now) != _parents(group)):
+        if now and (
+            size > JOINED
+            or _parents(now) != _parents(group)
+            or (group[0].after_a_gap and not _is_free([*now, *group]))
+        ):
             yield now
             now = []
         now = [*now, *group]

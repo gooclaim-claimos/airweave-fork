@@ -9,6 +9,7 @@ from collections import Counter
 _NUMBER = re.compile(
     r"[\s*_\-–—]*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?[\s*_\-–—]*$", re.IGNORECASE
 )
+_CLAUSE = re.compile(r"#+\s*\(?(?:\d|[a-z]{1,4}[.)])", re.IGNORECASE)
 _PAGE = re.compile(r"\bpage\s*\d+(?:\s*(?:of|/)\s*\d+)?", re.IGNORECASE)
 
 
@@ -41,7 +42,11 @@ class Running:
         on = Counter(
             key
             for edge in edges
-            for key in {self.key(said) for _, said in edge if not said.startswith("|")}
+            for key in {
+                self.key(said)
+                for _, said in edge
+                if not said.startswith("|") and not _CLAUSE.match(said)
+            }
         )
         self._keys = frozenset(
             key for key, count in on.items() if count >= max(3, len(edges) * 0.8)
