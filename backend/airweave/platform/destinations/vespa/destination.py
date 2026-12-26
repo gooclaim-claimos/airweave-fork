@@ -247,6 +247,10 @@ class VespaDestination(VectorDBDestination):
 
         await self._client.delete_by_collection_id(collection_id)
 
+    async def holds(self, parent_id: str) -> bool:
+        """Gooclaim (T561): is there any text of this document in the library?"""
+        return not self._client or await self._client.holds(parent_id, self.collection_id)
+
     async def bulk_delete_by_parent_ids(self, parent_ids: List[str], sync_id: UUID) -> None:
         """Delete all documents for multiple parent IDs.
 

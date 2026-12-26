@@ -176,7 +176,8 @@ class DestinationHandler(EntityActionHandler):
             )
 
         replaces = replaces or {}
-        kept = self._keep_what_is_better(entities, processed, replaces, sync_context, runtime)
+        lost = await self._lost([i for i in replaces if i in runtime.incomplete])
+        kept = self._keep_what_is_better(entities, processed, replaces, lost, sync_context, runtime)
         if kept:
             processed = [
                 p
@@ -199,11 +200,20 @@ class DestinationHandler(EntityActionHandler):
                 sync_context=sync_context,
             )
 
+    async def _lost(self, entity_ids: List[str]) -> Set[str]:
+        """Gooclaim (T561): those of which the library holds nothing, whatever was saved.
+
+        A sync that broke between the delete and the insert leaves it so. A part is then better.
+        """
+        ask = [dest.holds for dest in self._destinations if hasattr(dest, "holds")]
+        return {i for i in entity_ids if ask and not any([await holds(i) for holds in ask])}
+
     @staticmethod
     def _keep_what_is_better(
         entities: List["BaseEntity"],
         processed: List["BaseEntity"],
         saved: Mapping[str, Optional[str]],
+        lost: Set[str],
         sync_context: "SyncContext",
         runtime: "SyncRuntime",
     ) -> Set[str]:
@@ -222,7 +232,7 @@ class DestinationHandler(EntityActionHandler):
         for entity in entities:
             entity_id, meta = entity.entity_id, entity.data_sources_system_metadata
             earlier = Mark.of(saved.get(entity_id), meta.hash)
-            held = earlier.missing if earlier else None
+            held = earlier.missing if earlier and entity_id not in lost else None
             missing = runtime.incomplete.get(entity_id)
             if entity_id not in runtime.unread and missing is None:
                 if held is not None and entity_id not in came:

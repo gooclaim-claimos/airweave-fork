@@ -333,6 +333,12 @@ class VespaClient:
 
         return [DeleteResult(deleted_count=total_deleted, schema=None)]
 
+    async def holds(self, original_entity_id: str, collection_id: UUID) -> bool:
+        """Gooclaim (T561): is there any text of this document in the collection?"""
+        return bool(
+            await self._query_doc_ids_by_original_entity_ids([original_entity_id], collection_id)
+        )
+
     async def _query_doc_ids_by_original_entity_ids(
         self,
         original_entity_ids: List[str],

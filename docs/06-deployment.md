@@ -49,9 +49,11 @@ docker compose --env-file ../.env -f docker-compose.yml config | grep -E 'image:
 dependencies; the code is whatever is on disk.
 
 1. Commit and push to `release/dev`.
-2. Back up the current backend directory on the instance.
-3. Copy the committed files only — `git archive <sha> <paths>` piped to `tar -x` in the
-   instance's checkout. Never sync a working tree (it would carry ignored files).
+2. Move the current `backend` directory and a copy of `.env` and the compose file into
+   `~/airweave-before-<time>/` on the instance: that is the way back.
+3. Put the whole `backend` directory of the commit in its place — `git archive <sha> backend
+   docker/docker-compose.yml`, never a working tree (it would carry ignored files), never on
+   top of the old one (what was deleted would stay). Write the commit into `DEPLOYED_COMMIT`.
 4. Recreate both services:
 
    ```bash

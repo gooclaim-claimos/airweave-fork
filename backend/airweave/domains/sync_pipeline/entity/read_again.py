@@ -3,7 +3,8 @@
 A sync takes a file for unchanged when its hash is the one saved. A document that was not
 read, or not whole, is saved with this mark in place of the hash, so the next sync sees a
 change. It is saved all the same: a document the database does not know is never deleted
-when its file is.
+when its file is. A whole library gets it when its reader has changed
+(``api/v1/endpoints/read_again.py``).
 """
 
 from __future__ import annotations
@@ -48,6 +49,11 @@ class Mark:
             return cls(date.fromisoformat(parts[1]), int(parts[2]), missing, file_hash)
         except ValueError:  # not written by us: the document is taken for a changed one
             return None
+
+
+def is_marked(saved: str) -> bool:
+    """Is it a mark, and not a file's own hash?"""
+    return saved.startswith(f"{_PREFIX}:")
 
 
 def to_save(earlier: Optional[Mark], missing: Optional[int], file_hash: str, today: date) -> str:

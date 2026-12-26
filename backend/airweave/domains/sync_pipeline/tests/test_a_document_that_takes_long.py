@@ -227,6 +227,40 @@ async def test_a_second_reading_that_is_refused_does_not_empty_the_library() -> 
     assert hashes(work) == ["hash-a"], "and it is not read again"
 
 
+@pytest.mark.parametrize(
+    ("held", "read", "done", "saved"),
+    [
+        (0, "text", ["delete", "insert"], "hash-a"),  # whole: it takes the old one's place
+        (0, ReadAgain.with_missing("text", 2), [], mark(0)),  # not whole: the old one stays
+        (0, ReadAgain(""), [], mark(0)),  # the reader is away: the same, and tried again
+        (0, None, [], "hash-a"),  # refused: the old text is all there will be
+        ("all", ReadAgain.with_missing("text", 2), ["delete", "insert"], mark(2)),
+    ],
+)
+async def test_a_library_read_again_only_gets_better(
+    held: object, read: Any, done: list[str], saved: str
+) -> None:
+    """The mark that ``endpoints/read_again.py`` leaves: the reader changed, not the file."""
+    work = batch(updates=["a"], saved={"a": mark(held, tries=0)})
+    library, _ = await handled({"a": read}, work)
+    assert [what for what, _ in library.done[1:]] == done
+    assert hashes(work) == [saved]
+
+
+@pytest.mark.parametrize(("holds", "done"), [(True, []), (False, ["delete", "insert"])])
+async def test_a_part_is_taken_when_the_library_lost_the_document(
+    holds: bool, done: list[str]
+) -> None:
+    """A sync broke between the delete and the insert: the mark still says it is held whole."""
+    work = batch(updates=["a"], saved={"a": mark(0)})
+    library = Library()
+    library.holds = AsyncMock(return_value=holds)  # type: ignore[attr-defined]
+    read = Processor(library, {"a": ReadAgain.with_missing("text", 2)})
+    await DestinationHandler([library], processor=read).handle_batch(work, MagicMock(), runtime())  # type: ignore
+    assert [what for what, _ in library.done[1:]] == done
+    assert hashes(work) == [mark(0 if holds else 2, tries=2)]
+
+
 async def test_a_mark_that_is_not_ours_does_not_stop_a_sync() -> None:
     work = batch(updates=["a"], saved={"a": "read-again:x:y:z:hash-a"})
     library, _ = await handled({"a": "text"}, work)

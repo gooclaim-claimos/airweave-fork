@@ -14,6 +14,7 @@ from airweave.api.v1.endpoints import (
     file_retrieval,
     health,
     organizations,
+    read_again,
     search,
     search_legacy,
     source_connections,
@@ -53,6 +54,7 @@ api_router.include_router(entities.router, prefix="/entities", tags=["entities"]
 api_router.include_router(entity_counts.router, prefix="/entity-counts", tags=["entity-counts"])
 api_router.include_router(file_retrieval.router, prefix="/files", tags=["files"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+api_router.include_router(read_again.router, prefix="/admin", tags=["admin"])
 api_router.include_router(search.admin_router, prefix="/admin/collections", tags=["admin"])
 api_router.include_router(
     browse_tree.router,

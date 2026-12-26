@@ -61,3 +61,19 @@ gateway key only.
 - **Remove a tenant:** deleting its organization (platform admin) goes through upstream's
   organization delete, which does not touch Native Upload files; remove
   `local_storage/uploads/{organization_id}/` from disk separately.
+
+## Reading a library again
+
+A sync leaves a file alone while the file is the same, also after the reader or the splitter has changed: the
+library keeps the text of the old one. To have every document of one library read again, as a platform admin:
+`POST /admin/syncs/{sync_id}/read-again` (`source_connection.sync_id`).
+
+- It marks the documents and starts an ordinary sync. Each document answers from its old text until the new
+  one is there whole. Refused, or with pages missing: the old text stays, and the next syncs try again (a week and
+  five tries at least). What a run that broke left over is done by the next sync; for a
+  source that sends only what changed (Google Drive and its like), make the call again.
+- It costs what the first reading cost: OCR for each page that needs it, and the embeddings. Each document
+  counts once more in the organization's usage.
+- A document that was given up with pages missing is replaced only by a whole reading.
+- Not `skip_hash_comparison`: that one writes beside what is there. Where the new text has fewer pieces, the old
+  text's last pieces go on answering.

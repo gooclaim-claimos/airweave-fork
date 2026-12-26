@@ -67,6 +67,7 @@ The engine and Orion do not call the backend; they call the MCP.
 | `GET /users/me` | Adds `is_platform_admin` and `return_url`; replaces the email with `X-Gck-User-Email` when present |
 | `GET /users/me/organizations` | Only the current organization (provisioning mode) |
 | `POST /organizations`, `DELETE /organizations/{id}` | Platform admin only (provisioning mode) |
+| `POST /admin/syncs/{sync_id}/read-again` | Every document of one library is read again and replaced ([07](07-operations.md)). Platform admin only |
 | `/admin/*` | Platform admin only (provisioning mode); otherwise 403 "Admin endpoints are disabled" |
 | `POST /collections/{id}/search/browse` | No longer behind the upstream `COLLECTION_BROWSE` feature flag |
 | `GET /files/*` | Upstream's hard-coded single-customer gate removed |
