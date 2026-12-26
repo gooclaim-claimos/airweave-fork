@@ -30,6 +30,7 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 | `LLM_FALLBACK_CHAIN` | `None` → `together:…, anthropic:…` | — | Comma-separated `provider:model`. With no Together key, only Anthropic is used |
 | `LLM_GATEWAY_URL` *(env)* | unset | **yes** | Enables OCR through the gateway's `/v1/ocr` (no `MISTRAL_API_KEY` needed) and the classic-search relevance gate |
 | `LLM_GATEWAY_API_KEY` *(env)* | unset | with `LLM_GATEWAY_URL` | OCR fails with a sync error if the URL is set without the key; the relevance gate needs both |
+| `RELEVANCE_GATEWAY_MODEL` *(env)* | `fast` | where the gateway has no `fast` | The name the relevance gate asks by; in the cluster `knowledge.answer`. A name the key may not use fails every classic search |
 | `CHUNKER_EMBEDDER` *(env)* | `model2vec` | — | `openai` uses `OPENAI_BASE_URL` for chunk boundaries, without the tenant header |
 | `CHUNKER_OPENAI_MODEL` *(env)* | `text-embedding-3-small` | — | Only with `CHUNKER_EMBEDDER=openai` |
 

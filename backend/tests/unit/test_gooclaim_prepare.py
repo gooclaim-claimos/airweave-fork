@@ -79,12 +79,12 @@ def test_the_application_has_our_numbers_and_no_gap():
 @pytest.fixture
 def vespa(monkeypatch):
     """A Vespa that answers as told: `said` is changed by the test."""
-    said = {"status": 200, "converged": True, "asked": []}
+    said = {"status": 200, "converged": True, "asked": [], "actions": {}}
 
     def answer(request):
         said["asked"].append((request.method, request.url.path))
         if request.method == "POST":
-            return httpx.Response(said["status"], text="no such field")
+            return httpx.Response(said["status"], json={"configChangeActions": said["actions"]})
         if request.url.path.endswith("serviceconverge"):
             return httpx.Response(200, json={"converged": said["converged"]})
         return httpx.Response(200, json={"status": {"code": "up"}})
@@ -99,8 +99,10 @@ def vespa(monkeypatch):
     return said
 
 
-def test_vespa_gets_it_and_is_waited_for(vespa):
+def test_vespa_gets_it_and_is_waited_for(vespa, capsys):
+    vespa["actions"] = {"restart": [{"clusterName": "airweave"}], "reindex": []}
     p.search_store(VESPA_APP)
+    assert "restart" in capsys.readouterr().out
     assert ("POST", "/application/v2/tenant/default/prepareandactivate") in vespa["asked"]
 
 

@@ -11,7 +11,9 @@ from airweave.domains.ocr.fallback import FallbackOcrProvider
 
 def _make_settings(docling_base_url=None):
     """Return a minimal namespace with the attrs _create_ocr_provider reads."""
-    return types.SimpleNamespace(DOCLING_BASE_URL=docling_base_url)
+    return types.SimpleNamespace(
+        DOCLING_BASE_URL=docling_base_url, AZURE_DI_ENDPOINT=None, AZURE_DI_KEY=None
+    )
 
 
 class TestCreateOcrProvider:

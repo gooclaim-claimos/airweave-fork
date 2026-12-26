@@ -37,7 +37,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 KEY_DAYS = 365
 #: A key a person could guess would open every tenant's library.
 KEY_LENGTH = 32
-TRIES, PAUSE = 60, 5
+#: Three waits of three minutes: the job has fifteen in all (gooclaim-infra, migrate.yaml).
+TRIES, PAUSE = 36, 5
 
 
 def tables() -> None:
@@ -106,7 +107,7 @@ def _until(what: str, ready) -> None:
         try:
             if ready():
                 return
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ValueError, KeyError):  # while it starts it may say anything
             pass
         if left > 1:
             time.sleep(PAUSE)
@@ -134,6 +135,9 @@ def search_store(folder: Path) -> None:
             raise SystemExit(
                 f"Vespa refused its application ({said.status_code}): {said.text[:2000]}"
             )
+        # A changed heap or field may need more than this: Vespa says so, and nobody else would.
+        if any((left := said.json().get("configChangeActions") or {}).values()):
+            print("Vespa asks for more after this change:", left)
         where = f"{app}/application/default/environment/prod/region/default/instance/default"
         _until(
             "Vespa has not taken its application in",

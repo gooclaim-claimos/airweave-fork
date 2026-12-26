@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
 
 from airweave.api.context import ApiContext
 from airweave.api.v1.endpoints.search import browse_collection
@@ -47,34 +46,28 @@ class TestBrowseCollectionEndpoint:
     """Direct tests for the browse_collection handler."""
 
     @pytest.mark.asyncio
-    async def test_returns_404_when_feature_flag_disabled(self) -> None:
-        ctx = _make_ctx(features=[])
-        usage_checker = AsyncMock()
+    async def test_needs_no_feature_flag(self) -> None:
+        """Gooclaim: every tenant may look through his library (#22 took the flag away)."""
         service = FakeBrowseService()
+        service.seed_response(BrowseResponse(results=[], total=7, limit=50, offset=0))
 
-        with pytest.raises(HTTPException) as exc_info:
-            await browse_collection(
-                readable_id="any",
-                request=BrowseRequest(),
-                db=AsyncMock(),
-                ctx=ctx,
-                usage_checker=usage_checker,
-                service=service,
-            )
+        response = await browse_collection(
+            readable_id="any",
+            request=BrowseRequest(),
+            db=AsyncMock(),
+            ctx=_make_ctx(features=[]),
+            usage_checker=AsyncMock(),
+            service=service,
+        )
 
-        assert exc_info.value.status_code == 404
-        # Service should not be called when flag is off.
-        assert service._calls == []
-        usage_checker.is_allowed.assert_not_called()
+        assert response.total == 7
 
     @pytest.mark.asyncio
     async def test_calls_usage_checker_and_service_when_enabled(self) -> None:
         ctx = _make_ctx(features=[FeatureFlag.COLLECTION_BROWSE])
         usage_checker = AsyncMock()
         service = FakeBrowseService()
-        service.seed_response(
-            BrowseResponse(results=[], total=7, limit=50, offset=0)
-        )
+        service.seed_response(BrowseResponse(results=[], total=7, limit=50, offset=0))
 
         response = await browse_collection(
             readable_id="my-col",

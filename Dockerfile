@@ -50,6 +50,8 @@ CMD ["uvicorn", "airweave.main:app", "--host", "0.0.0.0", "--port", "8001"]
 
 FROM image AS tests
 COPY --from=test-libraries /libraries /libraries
+# One test holds the two copies of the search store's application together.
+COPY helm/datasources-vespa/files/app/ /helm/datasources-vespa/files/app/
 RUN python -m pytest -q -n 4 -p no:cacheprovider tests/unit airweave
 
 # The last one is what `docker build` makes when no other is asked for.

@@ -52,6 +52,12 @@ def test_classic_search_gets_the_gate_when_the_gateway_is_configured(
     assert services["agentic_search"]._reranker is None
 
 
+def test_the_gate_asks_by_the_name_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RELEVANCE_GATEWAY_MODEL", "knowledge.answer")
+    services = _services(monkeypatch, gateway=True)
+    assert services["classic_search"]._reranker._model == "knowledge.answer"
+
+
 def test_without_a_gateway_classic_search_keeps_upstream_behaviour(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
