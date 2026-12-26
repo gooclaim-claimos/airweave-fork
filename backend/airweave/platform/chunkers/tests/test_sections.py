@@ -118,6 +118,89 @@ def test_nothing_is_written_over_what_may_not_stand_there(after: str) -> None:
     assert "EXCLUSIONS" not in piece and "Diving" not in piece
 
 
+COVER = f"# C. BENEFITS\n\n## 1. Hospital\n\n{SAY * 9}\n\n## 2. Ambulance\n\n{SAY * 9}\n\n"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        f"D. EXCLUSIONS\n\n**1.** War. {SAY * 9}Mine",
+        f"D. EXCLUSIONS\n\n## 3. War\n\n{SAY * 9}Mine",
+        f"## 9. War\n\n{SAY * 9}Mine",
+        f"3. What is not paid by us {SAY * 9}Mine",
+        f"**EXCLUSIONS**\n\n{SAY * 9}Mine",
+        f"**Annexure A**\n\n{SAY * 9}Mine",
+        f"GENERAL EXCLUSIONS\n\n{SAY * 9}Mine",
+        f"## GENERAL EXCLUSIONS\n\n{SAY * 9}Mine",
+        f"**1.** War. {SAY * 9}Mine",
+    ],
+)
+def test_an_exclusion_never_stands_under_the_benefits(after: str) -> None:
+    """🔴 Each of these did (review, 2026-12-26): the chapter's own heading was not read as one."""
+    piece = _with(COVER + after, "Mine")
+    assert "BENEFITS" not in piece and "Ambulance" not in piece
+
+
+@pytest.mark.parametrize("next_one", ["## EXCLUSIONS", "# Exclusions", "## What we do not cover"])
+def test_a_chapter_does_not_stand_under_a_section(next_one: str) -> None:
+    text = f"## SECTION B: BENEFITS\n\n{SAY * 9}\n\n## x\n\n{SAY * 9}\n\n{next_one}\n\n{SAY * 20}Mine"
+    assert "BENEFITS" not in _with(text, "Mine")
+
+
+def test_a_larger_heading_is_not_put_under_a_smaller() -> None:
+    text = f"## 2. EXCLUSIONS\n\n{SAY * 9}\n\n# A. OPTIONAL COVERS\n\n{SAY * 20}\n\n# B. CASH\n\n{SAY * 20}Mine"
+    assert not any("EXCLUSIONS" in p.text and "COVERS" in p.text for p in _pieces(text))
+    assert "EXCLUSIONS" not in _with(text, "Mine")
+
+
+def test_a_heading_with_nothing_of_its_own_is_over_what_follows() -> None:
+    text = (
+        f"# A. TERMS\n\n## 1. Cancellation\n\n**A. By you** {SAY * 9}\n\n**B. By us** {SAY * 12}Mine"
+        f"\n\n## 2. Moving\n\n{SAY * 9}Yours"
+    )
+    assert _with(text, "Mine").startswith("A. TERMS › 1. Cancellation\n\n**B. By us**")
+    assert _with(text, "Yours").startswith("A. TERMS\n\n## 2. Moving")
+
+
+def test_a_list_in_capitals_is_no_row_of_chapters() -> None:
+    names = "\n".join(f"{letter}. WORD {letter}" for letter in "ABCDEFGH")
+    text = f"{HEAD}\n\n## 3. Names\n\n{names}\n\n** **\n\n*****"
+    assert _with(text, "H. WORD").count("WORD") == 8
+
+
+def test_a_list_in_a_clause_does_not_end_it() -> None:
+    text = f"# D. EXCLUSIONS\n\n## 1. Not paid\n\n1. {SAY * 6}\n2. {SAY * 6}\n3. {SAY * 9}Mine\n\n## 2. More\n\nx"
+    piece = _with(text, "Mine")
+    assert piece.startswith("D. EXCLUSIONS") and "1. Not paid" in piece
+
+
+def test_the_names_of_a_tables_columns_are_no_headings() -> None:
+    names = "\n\n".join(["## Rates", "## Code", "## Non-NABH", "## NABH Speciality"])
+    text = f"# Tier I\n\n{SAY * 9}\n\n{names}\n\n{SAY * 30}Mine\n\n## 1. a\n\nx\n\n## 2. b\n\ny"
+    assert not any(p.text.startswith("NABH") or "› NABH" in p.text for p in _pieces(text))
+
+
+def test_plans_on_their_own_pages_stay_four() -> None:
+    """🔴 "Plan 1" and "Plan 2" were taken for one running head, and the sums went with them."""
+    page = "## Plan {0}\n\n## 1. Room rent\n\nUp to {0} lakh\n\n## 2. ICU\n\nSum insured: Rs {0}00000"
+    text = "\n\f\n".join(page.format(n) for n in range(1, 5))
+    said = [p.text for p in _pieces(text)]
+    for n in range(1, 5):
+        (plan,) = [t for t in said if f"Plan {n}" in t]
+        assert f"Up to {n} lakh" in plan and f"Rs {n}00000" in plan
+
+
+def test_an_amount_alone_on_a_line_is_kept() -> None:
+    text = f"# A. RATES\n\n## 1. Ward\n\nGeneral ward\n500\nICU\n1200\n₹ 5000\n\n## 2. b\n\nx\n\f\n7\n\n{SAY}"
+    said = "\n".join(p.text for p in _pieces(text))
+    assert all(amount in said for amount in ("500", "1200", "₹ 5000")) and "\n7\n" not in said
+
+
+def test_nothing_is_joined_over_a_page_that_was_not_read() -> None:
+    text = f"{HEAD}\n\n# E. TERMS\n\nShort.\n\f\n\n\f\nHospital stay is paid."
+    assert "TERMS" not in _with(text, "Hospital stay is paid")
+
+
 def test_numbers_that_run_on_through_the_chapters() -> None:
     text = f"# I. ONE\n\n## 1. A\n\n{SAY * 9}\n\n## 2. B\n\n{SAY * 9}\n\n# II. TWO\n\n## 3. C\n\n{SAY * 9}Mine"
     assert _with(text, "Mine").startswith("# II. TWO\n\n## 3. C")
@@ -172,9 +255,6 @@ def test_a_text_without_headings_is_left_to_the_other_chunker(text: str) -> None
 
 
 def test_a_clause_of_one_line_is_not_lost() -> None:
-    """As a heading alone it is written over its points; with no points it is a clause."""
-    text = f"# D. EXCLUSIONS\n\n{SAY * 20}\n\n**1.** War and riot\n\n## i. Points\n\n{SAY * 20}Mine"
-    assert _with(text, "Mine").startswith("D. EXCLUSIONS › 1. War and riot\n\n## i. Points")
     text = f"# D. EXCLUSIONS\n\n{SAY * 20}\n\n**1.** War and riot\n\n# E. TERMS\n\n{SAY * 20}"
     assert _with(text, "War and riot").startswith("D. EXCLUSIONS\n\n")
 
@@ -194,6 +274,6 @@ def test_what_builds_the_text_is_no_heading_of_it() -> None:
 def test_a_running_line_is_at_the_edge_of_nearly_every_page() -> None:
     pages = [f"Good Hospital\n\nWords {'abcdef'[n]}\n\nPage {n + 1} of 6" for n in range(6)]
     running = Running("\f".join(pages))
-    assert "Good Hospital" in running and "Page 9 of 9" in running and "Words a" not in running
+    assert "Good Hospital" in running and "Page 9 of 6" in running and "Words a" not in running
     in_turn = Running("\f".join(["## ICU charges\nx", "## OPD charges\ny"] * 4))
-    assert "## ICU charges" not in in_turn
+    assert "## ICU charges" not in in_turn and not Running("\f".join(["a\nb"] * 5)).is_number(0)

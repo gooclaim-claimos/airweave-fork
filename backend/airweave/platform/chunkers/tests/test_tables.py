@@ -10,7 +10,7 @@ import pytest
 from airweave.platform.chunkers import tables
 from airweave.platform.chunkers._base import BaseChunker
 from airweave.platform.chunkers.document import DocumentChunker
-from airweave.platform.chunkers.pages import is_page_number
+from airweave.platform.chunkers.pages import may_be_page_number
 
 NAMES = "| Item | General | Single |\n| --- | --- | --- |"
 
@@ -29,7 +29,7 @@ def _all_there(text: str, pieces: list[tables.Piece]) -> bool:
     """Nothing of the document is lost, whatever is repeated."""
     kept = "\n".join(p.text for p in pieces)
     lines = [line.strip() for line in text.replace("\f", "\n").split("\n")]
-    return all(line in kept for line in lines if not is_page_number(line))
+    return all(line in kept for line in lines if not may_be_page_number(line))
 
 
 def test_a_table_that_fits_stays_whole_with_its_title_and_note() -> None:

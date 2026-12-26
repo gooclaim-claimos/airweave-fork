@@ -30,7 +30,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
-from airweave.platform.chunkers.pages import Running, is_page_number
+from airweave.platform.chunkers.pages import Running, may_be_page_number
 
 #: The longest piece of a table, in characters, with all it repeats. A call shows its AI 2,500 of a
 #: piece (gooclaim-engine, `voice_knowledge.py`); the semantic chunker's pieces are about as long.
@@ -195,7 +195,7 @@ def cut(text: str) -> list[Piece]:
         group = _group_at_the_end(table.rows, group)
         at, before = end, table
     pieces.append(Piece(text[at:], at, len(text), is_table=False))
-    return [piece for piece in pieces if piece.is_table or _says_something(piece.text)]
+    return [piece for piece in pieces if piece.is_table or not _is_empty(piece.text)]
 
 
 def _group_at_the_end(rows: Sequence[Line], group: Line | None) -> Line | None:
@@ -204,9 +204,10 @@ def _group_at_the_end(rows: Sequence[Line], group: Line | None) -> Line | None:
     return group if last is None else last if last.is_group else None
 
 
-def _says_something(text: str) -> bool:
-    """More than blank space and page numbers."""
-    return any(line.strip() and not is_page_number(line) for line in text.splitlines())
+def _is_empty(text: str) -> bool:
+    """Blank, or the number of a page and nothing else."""
+    said = [line for line in text.splitlines() if line.strip()]
+    return not said or (len(said) == 1 and may_be_page_number(said[0]))
 
 
 def _lines(text: str) -> Iterator[Line]:
@@ -280,7 +281,7 @@ def _goes_on(before: Table, table: Table, between: str, running: Running) -> boo
         return False
     if between.count("\f") != 1 or table.columns != before.columns:
         return False
-    if any(line.strip() and line not in running for line in between.splitlines()):
+    if not running.says_nothing(between):
         return False
     if before.says_names and table.says_names == before.says_names:
         return True
@@ -316,7 +317,7 @@ def _title(lead: str, running: Running) -> str:
     block: list[str] = []
     for line in reversed(lead.splitlines()):
         said = line.strip()
-        if said and said not in running:
+        if not running.says_nothing(said):
             block.append(said)
         elif block:
             break
