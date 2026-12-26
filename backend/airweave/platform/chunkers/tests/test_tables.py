@@ -166,6 +166,28 @@ def test_the_head_of_another_ward_is_news(mark: str) -> None:
     assert not any("GENERAL" in one for one in pieces[5:]) and all("PRIV" in one for one in pieces[5:])
 
 
+@pytest.mark.parametrize("names", [("GENERAL WARD", "PRIVATE WARD"), ("## Exclusions", "## Benefits")])
+@pytest.mark.parametrize("goes_on", [False, True])
+def test_two_titled_tables_on_each_page(names: tuple[str, str], goes_on: bool) -> None:
+    """🔴 The last title of a page was given to the first table of the next, which had its own."""
+    number, pages = 1, ["Tariff\n\nopening"]
+    for _ in range(3):
+        page = []
+        for name in names:
+            page.append(f"{name}\n\n{LIST}\n{_numbered(number, number + 4)}")
+            number += 4 * goes_on
+        pages.append("\n\n".join(page))
+    pieces = [p.text for p in tables.cut("\n\n\f\n\n".join(pages)) if p.is_table]
+    assert [(names[0] in one, names[1] in one) for one in pieces] == [(True, False), (False, True)] * 3
+
+
+def test_another_department_has_not_the_title_of_the_one_before() -> None:
+    rule = "\n| --- | --- | --- |\n"
+    text = f"## ICU charges\n\n{LIST}\n{_numbered(1, 4)}\n\n| OPD |  |  |{rule}{_numbered(4, 6)}"
+    last = tables.cut(text)[-1].text
+    assert "ICU" not in last and LIST in last and "OPD" in last
+
+
 def test_a_ward_that_fills_the_rest_has_no_title_of_the_one_before() -> None:
     pages = [f"{ward}\n\n{LIST}\n{_numbered(1, 5)}" for ward in ("ICU", *["GENERAL WARD"] * 4)]
     pieces = [p.text for p in tables.cut("\n\n\f\n\n".join(pages)) if p.is_table]

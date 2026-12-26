@@ -408,6 +408,45 @@ def test_a_chapter_that_fills_the_rest_is_not_under_the_one_before(
         assert not any("BENEFITS" in _under(text, f"belt{n}") for n in range(count))
 
 
+@pytest.mark.parametrize(
+    "head",
+    ["Policy Terms, Conditions and Exclusions", "All rates in INR", "Toll free: 18001234", "Good Cover 5 Lakhs"],
+)
+@pytest.mark.parametrize("mark", ["", "# "])
+def test_a_marked_head_on_every_page_is_no_chapter(head: str, mark: str) -> None:
+    """🔴 A cover stood under "Policy Terms, Conditions and Exclusions" on each page (review)."""
+    pages = ["# C. BENEFITS\n\n## 1. Room\n\none", "two\n\nmore", "## 2. ICU\n\nthree", "four"]
+    text = "\n\n\f\n\n".join(f"{mark}{head}\n\n{page}" for page in pages)
+    assert _under(text, "two") == "C. BENEFITS › 1. Room"
+    assert _under(text, "four") == "C. BENEFITS › 2. ICU"
+
+
+@pytest.mark.parametrize("name", ["Annexure I List of Non-Medical Items", "Waiting Periods"])
+def test_a_chapter_that_begins_on_the_first_page_and_fills_the_rest(name: str) -> None:
+    first = f"# A. BENEFITS\n\n## 1. Room\n\nroom\n\nroom b\n\n# {name}\n\nbelt0\n\nmore"
+    text = "\n\n\f\n\n".join([first, *[f"{name}\n\nbelt{n}\n\nmore {n}" for n in range(1, 5)]])
+    assert not any("BENEFITS" in _under(text, f"belt{n}") for n in range(5))
+
+
+def test_a_chapter_written_smaller_than_its_points_is_not_under_one() -> None:
+    text = "**A. Day care list**\n\nx\n\n## 1. Point\n\ny\n\n**B. Optional items**\n\nbelt"
+    assert _under(text, "belt") == "B. Optional items"
+
+
+def test_what_is_over_each_page_is_a_heading_in_the_middle_of_one() -> None:
+    first = f"Benefits\n\nbed\n\nmore\n\n# Exclusions\n\nwar\n\n# Benefits\n\neyes\n\n{SAY}\n\nx\n\ny"
+    text = "\n\n\f\n\n".join([first, *[f"Benefits\n\npage {n}\n\n{SAY}{n}" for n in range(3)]])
+    assert _under(text, "war") == "Exclusions" and _under(text, "eyes") == "Benefits"
+
+
+def test_the_head_of_the_first_page_stands_under_what_the_builder_wrote() -> None:
+    pages = "\n\n\f\n\n".join(f"# Good Insurer\n\nW{n}\n\nX{n}\n\nY{n}\n\nZ{n}" for n in range(3))
+    text = f"# Metadata\n\n**Name**: a.pdf\n\n# Content\n\n{pages}"
+    running = Running(text)
+    assert running.is_head_or_foot("# Good Insurer", text.index("# Good"))
+    assert not running.is_new(text.index("# Good"))
+
+
 def test_what_every_plan_says_is_kept_of_every_plan() -> None:
     """🔴 The same sum on each plan's page was a foot, and all plans but the first lost it."""
     plan = "**Plan {}**\n\n## 1. Stay\n\nMaternity: Rs 50000\n\nWait: 24 months\n\nCo-payment: 10%"

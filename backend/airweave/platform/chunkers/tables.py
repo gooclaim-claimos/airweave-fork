@@ -30,7 +30,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
-from airweave.platform.chunkers.pages import Running, may_be_page_number
+from airweave.platform.chunkers.pages import Running, lines_of, may_be_page_number
 from airweave.platform.chunkers.paid import disagree
 
 #: The longest piece of a table, in characters, with all it repeats. A call shows its AI 2,500 of a
@@ -190,10 +190,18 @@ def cut(text: str) -> list[Piece]:
     at = 0
     before: Table | None = None
     title, group = "", None
+    titles: set[str] = set()  # that tables had of their own
     found = list(_tables(text))
     running = Running(text)
     for number, table in enumerate(found):
-        if before is not None and _goes_on(before, table, text, running, title):
+        head = text[max(text.rfind("\f", 0, table.start) + 1, at) : table.start]
+        if (
+            before is not None
+            and _goes_on(before, table, text, running, title)
+            and not _is_of_another(head, title, titles)
+        ):
+            if table.has_a_lone_cell and table.names[0].is_group:
+                title = ""  # "OPD" after "## ICU charges": the columns go on, not what they are of
             table = _named(table, before)
         else:
             title, group = "", None
@@ -204,7 +212,9 @@ def cut(text: str) -> list[Piece]:
             pieces.append(Piece(text[at:lead_at], at, lead_at, is_table=False))
         lead = text[lead_at : table.start]
         # A page's head is a title where nothing better is known: it may be one, on many pages.
-        title = _title(lead, lead_at, running) or title or _title(lead, lead_at)
+        if own := _title(lead, lead_at, running):
+            titles.add(own)
+        title = own or title or _title(lead, lead_at)
         following = found[number + 1].start if number + 1 < len(found) else None
         end = _note_end(text, table.end, following)
         above = lead.strip().replace("\r", "")
@@ -289,6 +299,15 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
         named = [name or bool(cell) for cell, name in zip(cells, named, strict=True)]
         taken += 1
     return taken
+
+
+def _is_of_another(lead: str, title: str, titles: set[str]) -> bool:
+    """Whether a table's title stands here, and it is not that of the table before.
+
+    🔴 "GENERAL WARD" and "PRIVATE WARD" on each page: the second's title was given to the first of
+    the next page, which had its own (review).
+    """
+    return any(said in titles and said != title for _, said in lines_of(lead))
 
 
 def _goes_on(before: Table, table: Table, text: str, running: Running, title: str) -> bool:

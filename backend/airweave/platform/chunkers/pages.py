@@ -21,6 +21,7 @@ _VALUE = re.compile(
     r"|:\s*(?:[\d.]+|nil|na|n/a|yes|no|none|not\b.*|(?:fully )?covered|actuals?)\W*$",
     re.IGNORECASE,
 )
+CONTENT = "# Content"
 #: The lines at an edge of a page: a foot of three is the product, its number and the page.
 EDGE = 3
 #: A chapter's name is short.
@@ -54,7 +55,8 @@ class Running:
 
     A line that counts the pages ("Wording Page 3 of 25") is one on three pages too.
 
-    One seen first after the first page may be a chapter that fills the rest: there it is NEW.
+    One seen first after the top of the first page may be a chapter that fills the rest: there it
+    is NEW.
 
     NO NEWS is what the page before had at the same edge, as an insurer's name from page 19 on (the
     field's way: Lin, "Header and Footer Extraction by Page-Association"). It may as well be the
@@ -71,6 +73,11 @@ class Running:
             if lines := list(lines_of(page, at)):
                 pages.append(lines)
             at += len(page) + 1
+        if pages:  # the text builder writes the document's name over its first page
+            over = next((n for n, (_, said) in enumerate(pages[0][:9], 1) if said == CONTENT), 0)
+            pages[0] = pages[0][over:]
+            pages = [lines for lines in pages if lines]
+        self._edges = frozenset(p for page in pages for p, _ in (*page[:EDGE], *page[-EDGE:]))
         self._read_heads(pages)
         self._no_news = _no_news(pages)
         self._numbers = frozenset(
@@ -84,37 +91,53 @@ class Running:
         """What is at the edge of nearly every page, and where one is new."""
         on: dict[str, int] = defaultdict(int)
         on_top: dict[str, int] = defaultdict(int)
-        first: dict[str, tuple[int, int]] = {}
-        counted: set[str] = set()  # "Wording Page 3 of 25": no chapter's name says so
-        for number, lines in enumerate(pages):
-            counted.update(self.key(said) for _, said in lines if _PAGE_OF.search(said))
-            top = _keys(line for line in lines[: min(2, (len(lines) + 1) // 2)])
-            for key, place in _keys(
-                line for line in (*lines[:2], *lines[-2:]) if not _VALUE.search(line[1])
-            ).items():
+        first: dict[str, int] = {}
+        proven: set[str] = set()  # "Wording Page 3 of 25": no chapter's name says so
+        values: set[str] = set()
+        for lines in pages:
+            top = _keys(lines[: min(2, (len(lines) + 1) // 2)])
+            for key in _keys((*lines[:2], *lines[-2:])):
                 on[key] += 1
                 on_top[key] += key in top
-                first.setdefault(key, (number, place))
-        self._keys = frozenset(
-            key
-            for key, count in on.items()
-            if count >= max(3, 0 if key in counted else len(pages) * 0.8)
-            and not (_may_name_what_is_not_paid(key) and on_top[key] * 2 > count)
-        )
-        self._new = frozenset(
-            first[key][1] for key in self._keys if first[key][0] > 0 and on_top[key] * 2 > on[key]
-        )
+            for place, said in lines:
+                key = self.key(said)
+                first.setdefault(key, place)
+                if _PAGE_OF.search(said):
+                    proven.add(key)
+                if _VALUE.search(said):
+                    values.add(key)
+        always = {
+            key for key, n in on.items() if n >= max(3, 0 if key in proven else len(pages) * 0.8)
+        }
+        heads = {key for key in always if on_top[key] * 2 > on[key]}
+        always -= {key for key in heads if _names_what_is_not_paid(key)}
+        self._values = frozenset(always & values)
+        self._keys = frozenset(always - values)
+        # Anywhere but at the top of the first page.
+        top = {place for place, _ in pages[0][:2]} if pages else set()
+        self._new = frozenset(first[key] for key in always & heads if first[key] not in top)
+
+    def is_said_always(self, line: str) -> bool:
+        """Whether nearly every page has this line, which is no head for the value it says."""
+        return self.key(line.strip()) in self._values
 
     def __contains__(self, line: str) -> bool:
         """Whether this line is a head or a foot."""
         return bool(line.strip()) and self.key(line.strip()) in self._keys
+
+    def is_head_or_foot(self, line: str, start: int) -> bool:
+        """Whether the line that starts at ``start`` is one, and stands where one does.
+
+        🔴 In the middle of a page "Benefits" ends the exclusions, whatever is over each page.
+        """
+        return line in self and start + len(line) - len(line.lstrip()) in self._edges
 
     def is_number(self, start: int) -> bool:
         """Whether the line that starts here is the number of its page: at its very edge."""
         return start in self._numbers
 
     def is_new(self, start: int) -> bool:
-        """Whether a head is seen for the first time in the line that starts here, not on page 1."""
+        """Whether a head is seen for the first time in the line that starts here, and late."""
         return start in self._new
 
     def says_nothing(self, text: str, start: int) -> bool:
@@ -155,6 +178,6 @@ def _no_news(pages: list[list[tuple[int, str]]]) -> frozenset[int]:
     return frozenset(place for edge, other in beside for key, place in edge.items() if key in other)
 
 
-def _may_name_what_is_not_paid(line: str) -> bool:
-    """Tell "EXCLUSIONS" from "For exclusions please read the policy wording carefully"."""
-    return side(line) == "not paid" and len(line.split()) <= WORDS
+def _names_what_is_not_paid(line: str) -> bool:
+    """Tell the chapter "General Exclusions" from "Policy Terms, Conditions and Exclusions"."""
+    return side(line) == "not paid" and len(line.split()) <= 3

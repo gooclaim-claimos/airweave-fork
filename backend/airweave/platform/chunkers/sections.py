@@ -203,7 +203,7 @@ class Outline:
             if self.running.is_new(line.start + len(line.text) - len(line.text.lstrip())):
                 self._hold(Heading(line.start, "", 0))
                 lists.end()
-            if not said or said in self.running or self.running.is_number(line.start):
+            if self._is_no_text(line):
                 continue
             last = self._headings[-1] if self._headings else None
             heading = _heading(line, last)
@@ -227,6 +227,15 @@ class Outline:
             if _plain(said.lstrip("#")) != heading.title:  # "**1. Accident** means …": its text too
                 run = []
 
+    def _is_no_text(self, line: Line) -> bool:
+        """Whether nothing is told of the headings by a line of what every page has."""
+        return (
+            not line.text.strip()
+            or self.running.is_head_or_foot(line.text, line.start)
+            or self.running.is_number(line.start)
+            or self.running.is_said_always(line.text)
+        )
+
     def _read_text(
         self, line: Line, last: Heading | None, lists: _Lists, *, ends_contents: bool
     ) -> None:
@@ -248,7 +257,7 @@ class Outline:
             said = line.text.strip()
             if self.running.is_number(line.start):
                 continue
-            if said in self.running:
+            if self.running.is_head_or_foot(line.text, line.start):
                 # Kept once: a running foot often holds the product and its number.
                 if self.running.key(said) not in self._kept:
                     self._kept.add(self.running.key(said))
@@ -436,6 +445,8 @@ def _by_number(
     if before and new.value == _next(before):
         # Numbers that run on through the document: "19." under the next chapter, after "18.".
         larger = _chain_of(around, lambda h: h.level < new.level)
+        if larger and larger[-1].style == "1" and new.style in ("A", "I", "1"):
+            return new  # "A.", "1.", "B.": the "1." is a point of A, however large it is written
         return replace(new, over=larger, open=larger)
     return new
 
