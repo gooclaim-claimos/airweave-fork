@@ -37,6 +37,8 @@ PIECE = 2_000
 BESIDE = 400
 #: A title is repeated on every piece; a paragraph is not.
 TITLE = 160
+#: Part of a row too long for a piece is never shorter than this.
+PART = 200
 #: Column names over more lines than this are no names.
 NAME_ROWS = 3
 
@@ -45,6 +47,9 @@ _DASHES = re.compile(r":?-+:?")
 _NUMBER = re.compile(r"\W*(?:rs|inr)?\W*\d", re.IGNORECASE)
 _YEAR = re.compile(r"\W*(?:19|20)\d\d(?:\s*-\s*\d\d(?:\d\d)?)?\W*$")
 _PAGE_NUMBER = re.compile(r"\W*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\W*$", re.IGNORECASE)
+#: "3,00,000" over a column is a sum insured far more often than a rate.
+_ROUND = re.compile(r"\D*[1-9][\d,]*0,?000\b")
+_NOTHING = frozenset({"", "nil", "na", "n/a", "n.a.", "-", "--", "none"})
 _NOT_A_TITLE = frozenset({"# Content"})  # what the text builder writes over every document
 
 
@@ -89,17 +94,27 @@ class Line:
         return any(number for number, _ in self.form)
 
     @property
+    def is_alone(self) -> bool:
+        """One cell filled, of several: a heading, or something with nothing said of it."""
+        return len(self.cells) > 1 and sum(map(bool, self.cells)) == 1
+
+    @property
     def is_group(self) -> bool:
-        """A row that names those under it: one cell filled, and written as a heading.
+        """A row that names those under it: alone, and written as a heading.
 
         "ICU CHARGES", "**Others**", "Visits:". "Ambulance" alone may be a service with no price:
-        it stays a row, and nothing is put under it.
+        it is put over nothing, and it ends the group before it.
         """
-        filled = [cell for cell in self.cells if cell]
-        if len(filled) != 1 or len(self.cells) < 2:
+        if not self.is_alone or len(self.text) > TITLE or not any(self.cells[:2]):
             return False
-        (cell,) = filled
-        return cell.isupper() or cell.startswith("**") or cell.endswith(":")
+        cell = next(filter(None, self.cells))
+        written = cell.isupper() or cell.startswith("**") or cell.endswith(":")
+        return written and cell.casefold() not in _NOTHING
+
+    @property
+    def is_data(self) -> bool:
+        """Whether a column holds a bare number, which no name is: 450, not "3 lakh" or 2025."""
+        return any(number and not words for number, words in self.form)
 
 
 @dataclass(frozen=True)
@@ -160,14 +175,21 @@ def cut(text: str) -> list[Piece]:
         title = _title(lead, running) or title
         following = found[number + 1].start if number + 1 < len(found) else None
         end = _note_end(text, table.end, following)
-        written = _pieces(table, lead.strip(), title, text[table.end : end].strip(), group)
-        if lead.strip() and lead.strip() not in written[0].text:
+        above = lead.strip().replace("\r", "")
+        written = _pieces(table, above, title, text[table.end : end].strip(), group)
+        if above and above not in written[0].text:
             pieces.append(Piece(lead, lead_at, table.start, is_table=False))
         pieces += written
-        group = next((row for row in reversed(table.rows) if row.is_group), group)
+        group = _group_at_the_end(table.rows, group)
         at, before = end, table
     pieces.append(Piece(text[at:], at, len(text), is_table=False))
     return [piece for piece in pieces if piece.is_table or _says_something(piece.text)]
+
+
+def _group_at_the_end(rows: Sequence[Line], group: Line | None) -> Line | None:
+    """The group a row after these would stand under."""
+    last = next((row for row in reversed(rows) if row.is_alone), None)
+    return group if last is None else last if last.is_group else None
 
 
 def _says_something(text: str) -> bool:
@@ -237,15 +259,19 @@ def _more_names(first: Line, rows: Sequence[Line]) -> int:
 
 
 def _running(text: str) -> frozenset[str]:
-    """Lines that stand on several pages: a running head or foot, no title of anything."""
-    on = Counter(
-        line for page in text.split("\f") for line in {raw.strip() for raw in page.splitlines()}
-    )
-    return frozenset(line for line, pages in on.items() if line and pages > 1 and line[0] != "|")
+    """Heads and feet of pages: at the edge of most pages, of three at least. A title is on one."""
+    pages = [
+        [line for raw in page.splitlines() if (line := raw.strip())] for page in text.split("\f")
+    ]
+    on = Counter(line for page in pages for line in {*page[:2], *page[-2:]} if line[0] != "|")
+    return frozenset(line for line, count in on.items() if count >= max(3, len(pages) / 2))
 
 
 def _goes_on(before: Table, table: Table, between: str, running: frozenset[str]) -> bool:
-    """Whether this is the table of the page before: the same names again, or a row for a start."""
+    """Whether this is the table of the page before: the same names again, or a row for a start.
+
+    A row has the form of the rows before it and after it. Round sums may be names: left alone.
+    """
     if between.count("\f") != 1 or table.columns != before.columns:
         return False
     if any(
@@ -256,8 +282,12 @@ def _goes_on(before: Table, table: Table, between: str, running: frozenset[str])
     if [line.cells for line in table.names] == [line.cells for line in before.names]:
         return True
     first = table.names[0]
+    sums = [cell for cell, (number, _) in zip(first.cells, first.form, strict=True) if number]
     return (
-        first.has_number and bool(before.rows) and first.form == (table.rows or before.rows)[0].form
+        first.is_data
+        and not all(_ROUND.match(cell) for cell in sums)
+        and first.form in [row.form for row in before.rows]
+        and all(first.form == row.form for row in table.rows[:1])
     )
 
 
@@ -279,6 +309,8 @@ def _note_end(text: str, start: int, following: int | None) -> int:
     if page < 0 and following is not None:
         return start
     end = end if page < 0 else page
+    if (heading := text.find("\n#", start, end)) >= 0:  # it is over what comes, not under this
+        end = heading
     return end if 0 < len(text[start:end].strip()) <= BESIDE else start
 
 
@@ -298,7 +330,7 @@ def _title(lead: str, running: frozenset[str]) -> str:
 def _groups(rows: Sequence[Line]) -> list[list[Line]]:
     groups: list[list[Line]] = [[]]
     for row in rows:
-        if row.is_group and groups[-1]:
+        if row.is_alone and groups[-1]:
             groups.append([])
         groups[-1].append(row)
     return groups
@@ -306,7 +338,7 @@ def _groups(rows: Sequence[Line]) -> list[list[Line]]:
 
 def _short(row: Line, room: int) -> list[Line]:
     """A row longer than a piece in parts, between words where it can be."""
-    parts, text = [], row.text
+    parts, text, room = [], row.text, max(room, PART)
     while len(text) > room:
         at = text.rfind(" ", 1, room)
         at = at if at > 0 else room
@@ -320,26 +352,27 @@ def _pieces(table: Table, lead: str, title: str, note: str, group: Line | None) 
     names = "\n".join(line.text for line in table.names) + "\n"
     over = f"{title}\n\n{names}" if title else names
     rows = table.rows
-    if len(over) > PIECE // 2:  # names longer than the rows they name are not repeated
-        over, rows = "", (*table.names, *table.rows)
+    if len(over) > PIECE // 2 or table.names[0].is_data:
+        # Names longer than the rows they name are not repeated, nor a row that stands for names.
+        over, rows = f"{title}\n\n" if title else "", (*table.names, *table.rows)
     room = PIECE - (len(note) + 2 if note else 0)
 
     def opened(under: Line | None) -> _Open:
-        return _Open(over + (f"{under.text}\n" if under and over else ""))
+        return _Open(over + (f"{under.text}\n" if under else ""))
 
     done = [_under(lead, title, opened(group), room - len(rows[0].text if rows else "") - 1)]
     for rows_of_one in _groups(rows):
-        under = None if not rows_of_one or rows_of_one[0].is_group else group
+        under = None if rows_of_one and rows_of_one[0].is_alone else group
         fits = opened(under).length(rows_of_one) <= room
         if done[-1].length(rows_of_one) > room and done[-1].rows and fits:
             # A group that fits a piece is not cut: its first rows often name the rest.
             done.append(opened(under))
         for row in rows_of_one:
-            if row.is_group:
-                group = row
+            if row.is_alone:
+                group = row if row.is_group else None
             for part in _short(row, room - opened(group).length() - 1):
                 if done[-1].rows and done[-1].length([part]) > room:
-                    done.append(opened(None if row.is_group else group))
+                    done.append(opened(None if row.is_alone else group))
                 done[-1].rows.append(part)
     written = [_written(piece, table) for piece in done]
     if note:

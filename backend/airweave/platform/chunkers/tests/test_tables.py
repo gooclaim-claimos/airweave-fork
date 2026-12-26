@@ -96,9 +96,9 @@ def test_a_table_that_goes_on_over_a_page_gets_the_names_of_the_page_before() ->
     head = "General Hospital"
     text = (
         f"{head}\n\n## Ward charges\n\n{_table(10)}\n\nPage 7 of 9\n\n\f\n\n"
-        f"{head}\n\n{second}{_rows(91, 95)}"
+        f"{head}\n\n{second}{_rows(91, 95)}\n\n\f\n\n{head}\n\nThe end of it."
     )
-    _, page_two = tables.cut(text)
+    page_two = tables.cut(text)[1]
     # Its title too, and the running head is no title.
     assert f"## Ward charges\n\n{NAMES}\n| Service number 90 of" in page_two.text
     assert text.count("\f", 0, page_two.start) == 1  # and it is still on its own page
@@ -124,6 +124,8 @@ SHARES = "| 75% | 50% | 25% |\n| --- | --- | --- |\n| 60% | 40% | 20% |"
         f"\n\n\f\n\nThe insurer returns this share.\n\n{SHARES}",
         f"\n\n\f\n\n2\n\n\f\n\n{SHARES}",
         f"\n\n{SHARES}",
+        "\n\n\f\n\n| Sum insured | 300000 | 5,00,000 |\n| --- | --- | --- |\n| Rent | 45 | 50 |",
+        "\n\n\f\n\n| 1 | Bypass | 90 |\n| --- | --- | --- |\n| 2 | Stent | 80 |",
     ],
 )
 def test_a_table_never_gets_the_names_of_another(between_and_table: str) -> None:
@@ -149,8 +151,41 @@ def test_an_empty_corner_does_not_make_a_row_a_name() -> None:
 
 
 def test_a_service_without_a_price_is_put_over_nothing() -> None:
-    pieces = tables.cut(f"{NAMES}\n| Ambulance |  |  |\n{_rows(1, 120)}")
-    assert len(pieces) > 1 and "Ambulance" not in pieces[1].text
+    for alone in ("| Ambulance |  |  |", "|  | NIL |  |", "|  |  | GIVEN |"):
+        text = f"{NAMES}\n| ICU CHARGES |  |  |\n{_rows(1, 5)}\n{alone}\n{_rows(5, 150)}"
+        pieces = tables.cut(text)
+        assert len(pieces) > 2
+        # And it ends the group before it: what follows is no part of the ICU.
+        assert not any(alone in p.text or "ICU" in p.text for p in pieces[2:]), alone
+
+
+@pytest.mark.parametrize("note", ["", "\n\n" + "note " * 60])
+def test_a_heading_as_long_as_a_piece_ends(note: str) -> None:
+    """🔴 It never did (review, 2026-12-26): the group took all the room of its own row."""
+    for length in (100, 1_700, 1_960, 6_000):
+        heading = f"| {'LONG ' * (length // 5)}|  |  |"
+        pieces = tables.cut(f"{NAMES}\n{heading}\n{_rows(1, 60)}{note}")
+        assert all(len(p.text) <= tables.PIECE + 1 for p in pieces)
+
+
+def test_a_title_on_two_pages_is_no_running_head() -> None:
+    page = "## {0} charges\n\n" + NAMES + "\n| {0} VISITS |  |  |\n" + _rows(1, 4)
+    text = "\n\n\f\n\n".join(page.format(ward) for ward in ("ICU", "OPD", "ICU"))
+    last = tables.cut(text)[-1].text
+    assert "OPD" not in last and last.count("## ICU charges") == 1
+
+
+def test_a_heading_at_the_foot_of_a_page_is_not_the_note_of_the_table_over_it() -> None:
+    pieces = tables.cut(f"{_table(3)}\n\n## OPD charges\n\n\f\n\n{NAMES}\n{_rows(4, 6)}")
+    assert "OPD" not in pieces[0].text and pieces[1].text.strip() == "## OPD charges"
+
+
+def test_a_row_that_stands_for_names_is_not_repeated() -> None:
+    """The page before had other units: its names are not taken, and "NA | 600" names nothing."""
+    odd = "| Oxygen | NA | 600 |\n| --- | --- | --- |"
+    pieces = tables.cut(f"{_table(5)}\n\n\f\n\n{odd}\n{_rows(1, 120)}")
+    assert sum("Oxygen" in p.text for p in pieces) == 1
+    assert not any(NAMES in p.text for p in pieces[1:])
 
 
 def test_two_tables_with_no_line_between_are_two() -> None:
@@ -185,6 +220,7 @@ def test_line_ends_of_windows_are_seen_and_places_stay_true() -> None:
     text = f"## Tariff\r\n\r\n{_table(100)}".replace("\n", "\r\n").replace("\r\r", "\r")
     pieces = tables.cut(text)
     assert len(pieces) > 1 and all(NAMES in p.text for p in pieces)
+    assert pieces[0].text.count("Tariff") == 1 and "\r" not in pieces[0].text
     assert text[pieces[1].start :].startswith("| Service number")
 
 
