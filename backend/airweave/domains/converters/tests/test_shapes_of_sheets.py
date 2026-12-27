@@ -70,7 +70,11 @@ SHAPES: list[tuple[str, list[list[str]], tuple[Merged, ...], list[str]]] = [
     ("and a heading between blank rows", [["Benefit", "Silver", "Gold"], ["Room", *COVER], [], ["DENTAL BENEFITS"], [], *_said(3, COVER)], (), ["DENTAL BENEFITS", "| Benefit | Silver | Gold |"]),
     ("another list after a blank row", [["Hospital", "City", "Zone"], ["A", "Surat", "West"], [], ["Clinic", "Delhi", "NCR"], *([f"Clinic {n}", "Pune", "South"] for n in range(120))], (), ["|  |  |  |"]),
     ("premiums after a blank row", [["Service", "General", "ICU"], ["Bed", "500", "3000"], [], ["Premium of seniors"], [], AGES[:3], *_priced("Age", 3)], (), ["Premium of seniors", "| Age | 3 Lakh | 5 Lakh |"]),
-    ("steps without names", [["Level 1", "Claims desk", "claims@x.in"], ["", "Toll free line", "Day and night"], ["", "Branch office", "Working days"], ["Level 2", "Manager", "manager@x.in"]], (M(0, 2, 0, 0),), ["| Level 1 | Claims desk | claims@x.in |"]),
+    ("steps without names", [row for n in range(1, 60) for row in ([f"Level {n}", "Claims desk", "claims@x.in"], ["", "Toll free line", "Day and night"], ["", "Branch office", "Working days"])], tuple(M(3 * n, 3 * n + 2, 0, 0) for n in range(59)), ["|  |  |  |"]),
+    ("a benefit in words over one in numbers", [["Benefit", "Silver", "Gold"], ["Room", "Any room", "Suite"], [], ["MATERNITY"], ["Delivery", "Any network hospital", "Any hospital"], ["Newborn", "25000", "50000"], *_said(3, COVER)], (), ["MATERNITY", "|  |  |  |"]),
+    ("zones under one line of names", [["Zone 1"], AGES, *_priced("Age", 4, 1, 70), ["Zone 2"], *_priced("Age", 4)], (), ["| Age | 3 Lakh | 5 Lakh | 10 Lakh |", "| **Zone 2** |  |  |  |"]),
+    ("a service like the title", [["Room charges"], WARDS, *_priced("Bed", 4, 1, 60), ["Room service"], *_priced("Bed", 4, 60)], (), ["Room charges", "| Service | General | Private | ICU |"]),
+    ("names that are in no list", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["LABORATORY"], ["Assay", "Day rate", "Night rate"], *_priced("Test", 3)], (), ["LABORATORY", "| Assay | Day rate | Night rate |"]),
 ]  # fmt: skip
 
 
@@ -89,5 +93,6 @@ def test_the_last_piece_says_whose_numbers_it_holds(
             assert cell in text
     lines = text.split("\n")
     for row in rows:
-        if row and row[0] and any(cell.isdecimal() for cell in row[1:]):
+        is_title = bool(row) and wanted[0].startswith(row[0])
+        if row and row[0] and sum(map(bool, row)) > 1 and not is_title:
             assert [line for line in lines if line.startswith(f"| {row[0]} |")], row

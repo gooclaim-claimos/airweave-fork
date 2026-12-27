@@ -13,7 +13,8 @@ every piece, so what is in it must be the names, all of them, and nothing else:
 - a wrong name is worse than none. Rows after a blank one get the names above only when what is in
   them was in those columns before; else no line of names, and their empty columns are kept: 70 is
   the price of the third;
-- a line over the table with one cell filled is its title, one under it a note;
+- a line over the table with one cell filled is its title, one under it a note. Is another of its
+  kind in the table, "Zone 2" under "Zone 1", both stand in it over their rows;
 - a merged cell belongs to each row and column it is over: "Cardiology" over five services, "Not
   covered" over two plans. Alone in its row it is a heading, and stands once;
 - a bar or a new line in a cell does not end the cell.
@@ -22,7 +23,7 @@ every piece, so what is in it must be the names, all of them, and nothing else:
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 #: A longer text alone in the last line of a table is a note under it.
@@ -41,10 +42,17 @@ _VALUE = re.compile(
 _FIRST_NAME = re.compile(
     r"\W*(?:(?:s|sl|sr|serial)\W*(?:no|number)?|no|#|code|age(?: (?:band|group|in years))?|year"
     r"|(?:name of (?:the )?)?(?:service|item|particular|description|benefit|cover|coverage|plan"
-    r"|room|package|procedure|treatment|test|department|speciality|specialty|hospital|city|state|location"
+    r"|room|bed|investigation|surgery|operation|implant|relationship|package|procedure|treatment|test|department|speciality|specialty|hospital|city|state|location"
     r"|category|ward|sum insured|type|name|document|disease|illness|feature|section|clause)s?"
     r"(?: (?:name|code|type|category|description))?|क्र.*|विवरण|सेवा|आयु)\W*$",
     re.IGNORECASE,
+)
+
+
+#: A part of a list: "Zone 2 (rest of India)", "Tier II", "Plan Gold". Not "Room service".
+_PART = re.compile(
+    r"((?i:zone|tier|plan|category|class|part|section|annexure|group|region|option|schedule|slab)"
+    r"|\w+(?=\W+(?:\d+|[A-Z]|[IVX]+)\b))\b"
 )
 
 
@@ -119,7 +127,35 @@ def _where_another_begins(
     )
     if is_again or is_other:
         return number - 1 if has_a_title else number
+    if has_a_title and number + 1 < len(cells):
+        rows = [one for one in cells[start : number - 1] if _says(one) > 1][1:]
+        held = {n: {one[n] for one in rows} for n in range(len(row))}
+        if _are_over_numbers(row, cells[number + 1], held):
+            return number - 1
     return None
+
+
+def _are_over_numbers(
+    row: Sequence[str], after: Sequence[str], held: Mapping[int, Collection[str]]
+) -> bool:
+    """Whether a row of text is names by what is under it: numbers, where numbers were before.
+
+    "Investigation | Day rate" in a tariff. Not "Delivery | Any hospital" over "Newborn | 25000" in
+    a table of words: that is a row, and stood as names over all the benefits (review).
+    """
+    columns = [column for column, cell in enumerate(row) if cell][1:]
+    return (
+        bool(columns)
+        and not _has_bare_number(row)
+        and not _is_value(row)
+        and all(_BARE_NUMBER.match(after[n]) and _are_numbers(held.get(n, ())) for n in columns)
+    )
+
+
+def _are_numbers(cells: Collection[str]) -> bool:
+    """Whether most of what a column holds are bare numbers."""
+    said = [cell for cell in cells if cell]
+    return 2 * sum(bool(_BARE_NUMBER.match(cell)) for cell in said) > len(said)
 
 
 def _are_names(
@@ -157,10 +193,15 @@ def _table(
         first += 1
     columns = [n for n in range(len(rows[0])) if any(row[n] for row in rows[first:])]
     left, right = columns[0], columns[-1]
-    has_names = True
-    if above is not None and above.left <= left and right <= above.right:
-        has_names = _has_its_own_names(rows, merged, first, above)
-    last_name = _last_of_the_names(rows, merged, first) if has_names else first - 1
+    is_later = above is not None and above.left <= left and right <= above.right
+    last_name = _last_of_the_names(rows, merged, first)
+    if (is_later and not _has_its_own_names(rows, merged, first, above)) or (
+        # "Level 1", over three rows of its own
+        any(m.left == left and m.top == first and m.bottom > last_name for m in merged)
+        and not _FIRST_NAME.match(rows[first][left])
+    ):
+        last_name = first - 1
+    has_names = last_name >= first
     _fill(rows, merged, last_name, left)
     names = (
         _in_one_line(rows[first : last_name + 1], merged, first)
@@ -177,13 +218,16 @@ def _table(
             names = above.names
         elif _has_bare_number(data[0]):  # the splitter sees that it is no line of names
             names = data.pop(0)
+    over = [_text(row) for row in rows[:first]]
+    if first and _says(rows[first - 1]) == 1 and _mark_parts(over[-1], data):
+        data.insert(0, [""] * left + [f"**{over.pop()}**"] + [""] * (len(rows[0]) - left - 1))
     held = {n: {row[n].casefold() for row in data if row[n]} for n in range(left, right + 1)}
     lines = [
         "| " + " | ".join(cell.replace("|", "\\|") for cell in row[left : right + 1]) + " |"
         for row in [names, *data]
     ]
     lines.insert(1, "|" + " --- |" * (right - left + 1))
-    said = [*(_text(row) for row in rows[:first]), "\n".join(lines), *notes]
+    said = [*over, "\n".join(lines), *notes]
     return said, _Table(names, left, right, held)
 
 
@@ -197,7 +241,27 @@ def _has_its_own_names(
     if _is_value(row) or _has_bare_number(row):
         return False
     is_over_two = any(one.top == first and one.right > one.left for one in merged)
-    return is_over_two or (_has_bare_number(after) and _says(row) == _says(after))
+    return is_over_two or (bool(after) and _are_over_numbers(row, after, above.held))
+
+
+def _mark_parts(title: str, data: list[list[str]]) -> bool:
+    """Mark the lines in a table that are of one kind with its title; whether there are any.
+
+    🔴 "Zone 1" stood over the premiums of Zone 2, whose line was in the table (review). Marked, the
+    splitter puts each over its own rows.
+    """
+    if not (kind := _PART.match(title)):
+        return False
+    parts = [
+        row
+        for row in data
+        if _says(row) == 1
+        and (part := _PART.match(_text(row)))
+        and part[1].casefold() == kind[1].casefold()
+    ]
+    for row in parts:
+        row[:] = [f"**{cell}**" if cell else "" for cell in row]
+    return bool(parts)
 
 
 def _was_there(row: Sequence[str], above: _Table) -> bool:
