@@ -31,6 +31,8 @@ class _Section:
     #: Text between digits, by how many signs for digits come after it: "0000 0000" has (4, " ").
     between: list[tuple[int, str]] = field(default_factory=list)
     is_percent: bool = False
+    #: A fraction or a date: its signs would change what a plain number says.
+    is_other: bool = False
     rule: tuple[str, Decimal] | None = None
 
     @property
@@ -43,6 +45,8 @@ def written(value: float, number_format: str) -> str:
     exact = Decimal(f"{value:.15g}")  # as Excel does, fifteen digits: 0.1 + 0.2 is 0.3
     sections = [_section(part) for part in _sections(number_format or "General")]
     one = _that_applies(sections, exact)
+    if one.is_other:
+        return _plain(exact)
     if not one.has_number:
         return (one.before + one.after).strip() or _plain(exact)
     number = abs(exact) * (100 if one.is_percent else 1)
@@ -57,7 +61,9 @@ def written(value: float, number_format: str) -> str:
     if exact == 0 and "0" not in one.digits:  # '"-"??': an accountant's nought
         one.before = one.before.replace("-", "")
     minus = "-" if exact < 0 else ""
-    before, after = (part.strip("()- ") if minus else part for part in (one.before, one.after))
+    before, after = one.before, one.after
+    if minus:  # "(500.00)" in red: the minus says it
+        before, after = before.strip("(- "), after.replace(")", "", 1).rstrip("- ")
     before = f"{before.strip()} " if before.strip() and _is_apart(before) else before.lstrip()
     return f"{minus}{before}{whole}{'.' + rest if rest else ''}{after}".strip()
 
@@ -96,24 +102,22 @@ def _section(text: str) -> _Section:
     one = _Section()
     waiting: list[str] = []  # text after some digits: between, if more come
     for found in _PART.finditer(text):
-        said = found["quoted"] or found["escaped"] or found["currency"] or found["other"] or ""
-        if found["rule"] is not None:
-            if rule := _RULE.match(found["rule"]):
-                one.rule = (rule[1], Decimal(rule[2]))
-        elif found["general"]:
+        plain = found["other"] or ""
+        said = found["quoted"] or found["escaped"] or found["currency"] or plain
+        if rule := _RULE.match(found["rule"] or ""):
+            one.rule = (rule[1], Decimal(rule[2]))
+        elif found["general"] or plain == "@":
             one.digits += "0"
-        elif found["code"] == "%":
-            one.is_percent = True
-            waiting.append("%")
-        elif found["code"]:
-            if waiting:
-                one.between.append((len(one.digits), "".join(waiting)))
-                waiting = []
-            one.digits += found["code"]
-        elif said and one.digits:
-            waiting.append(said)
-        elif said:
-            one.before += said
+        elif (plain and plain in "ymdhsYMDHS") or (plain == "/" and one.digits):
+            one.is_other = True
+        elif found["code"] and found["code"] != "%":
+            _add(one, found["code"], waiting)
+        elif said or found["code"]:
+            one.is_percent = one.is_percent or bool(found["code"])
+            if one.digits:
+                waiting.append(said or "%")
+            else:
+                one.before += said or "%"
     one.after = "".join(waiting)
     # From the right, and without the commas that a format writes as text ("##\\,##\\,##0").
     count = len(re.sub(r"[^0#?]", "", one.digits))
@@ -123,6 +127,14 @@ def _section(text: str) -> _Section:
         if said.strip(",")
     ]
     return one
+
+
+def _add(one: _Section, code: str, waiting: list[str]) -> None:
+    """One more sign for a digit, after the text that waits: "00-00". "# ##0" parts thousands."""
+    if waiting and not (waiting == [" "] and "#" in one.digits):
+        one.between.append((len(one.digits), "".join(waiting)))
+    waiting.clear()
+    one.digits += code
 
 
 def _that_applies(sections: list[_Section], value: Decimal) -> _Section:

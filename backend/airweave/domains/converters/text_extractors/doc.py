@@ -63,7 +63,7 @@ _ENDS = frozenset("\r\x07\x0c")
 #: A longer bold text is a text in bold.
 HEADING = 300
 #: Edges of cells nearer than this, in twentieths of a point, are one line that a hand drew.
-_NEAR = 60
+_NEAR = 160
 
 
 @dataclass(frozen=True)
@@ -373,19 +373,41 @@ def _table(rows: list[Tuple[list[str], Optional[_Cells]]]) -> str:
     under the next column's name (review, 2026-12-27).
     """
     rows = [(_with_the_merged(texts, cells), cells) for texts, cells in rows]
-    known = [cells for texts, cells in rows if cells and len(cells.merged) == len(texts)]
-    if len(known) < len(rows):  # the edges are not all known: by their count, as they come
+    if any(cells is None or len(cells.merged) != len(texts) for texts, cells in rows):
+        # the edges are not all known: by their count, as they come
         return to_markdown([texts for texts, _ in rows])
-    lines: list[int] = []
-    for edge in sorted({edge for cells in known for edge in cells.edges}):
-        if not lines or edge - lines[-1] > _NEAR:
-            lines.append(edge)
+    tables: list[list[Tuple[list[str], _Cells]]] = []
+    for texts, cells in rows:
+        if tables and _is_of(cells, _finest(tables[-1])):
+            tables[-1].append((texts, cells))
+        else:  # a table directly after another, with other columns
+            tables.append([(texts, cells)])
+    return "\n\n".join(map(_by_edges, tables))
+
+
+def _finest(rows: list[Tuple[list[str], _Cells]]) -> _Cells:
+    """The row with the most cells: its edges are the table's columns."""
+    return max((cells for _, cells in rows), key=lambda cells: len(cells.merged))
+
+
+def _is_of(cells: _Cells, finest: _Cells) -> bool:
+    """Whether a row is of a table: as many cells, or no edge where the other has none."""
+    few, many = sorted((cells.edges, finest.edges), key=len)
+    return len(few) == len(many) or all(
+        min(abs(edge - other) for other in many) <= _NEAR for edge in few
+    )
+
+
+def _by_edges(rows: list[Tuple[list[str], _Cells]]) -> str:
+    lines = _finest(rows).edges
     grid = [[""] * (len(lines) - 1) for _ in rows]
     merged: list[Merged] = []
     begun: dict[int, Merged] = {}  # by its column, a merged cell that may go on
-    for at, ((texts, _), cells) in enumerate(zip(rows, known, strict=True)):
-        for text, edges, rule in zip(texts, pairwise(cells.edges), cells.merged, strict=True):
-            left, after = (max(0, bisect_right(lines, edge) - 1) for edge in edges)
+    for at, (texts, cells) in enumerate(rows):
+        places = range(len(lines))  # as many cells: one in each, however a hand moved the edges
+        if len(cells.edges) != len(lines):
+            places = [min(places, key=lambda n: abs(lines[n] - edge)) for edge in cells.edges]
+        for text, (left, after), rule in zip(texts, pairwise(places), cells.merged, strict=True):
             if left + 1 >= len(lines):
                 continue
             if rule & 2 and not text and (before := _beside(begun, at, left)) is not None:

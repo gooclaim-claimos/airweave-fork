@@ -303,6 +303,7 @@ class _Numbers:
         self._reader = reader
         self._lists: dict[str | None, tuple[str, dict[int, Any], dict[int, int]]] = {}
         self._at: dict[str, dict[int, int]] = defaultdict(dict)
+        self._begun: set[str | None] = set()
         try:
             rules = document.part.numbering_part.element
         except (KeyError, NotImplementedError):
@@ -325,27 +326,21 @@ class _Numbers:
                     levels[number] = own
                 if (start := _value_of(change.find(f"{_W}startOverride"))) and start.isdecimal():
                     starts[number] = int(start)
-            # Lists of one kind count on together, unless one says that it starts again.
-            self._lists[key] = (f"own-{key}" if starts else f"kind-{kind}", levels, starts)
+            # Lists of one kind count on together, but for the levels that one starts again.
+            self._lists[key] = (f"kind-{kind}", levels, starts)
 
     def before(self, paragraph: Any) -> str:
         """What Word writes before this paragraph; "-" for a dot."""
-        if paragraph.find(f"{_W}pPr/{_W}rPr/{_W}del") is not None:
-            return ""  # the paragraph was taken out, and is still in the file
-        rule = self._reader.said_of(paragraph, "pPr/numPr")
-        if rule is None:
-            return ""
-        key = _value_of(rule.find(f"{_W}numId"))
-        if key is None and (styled := self._of_the_style(paragraph)) is not None:
-            key = _value_of(styled.find(f"{_W}numId"))
-        if key not in self._lists:  # 0 takes a paragraph out of its style's list
-            return ""
-        count, levels, starts = self._lists[key]
-        level = int(_value_of(rule.find(f"{_W}ilvl")) or 0)
+        key, level = self._place(paragraph)
+        count, levels, starts = self._lists.get(key, ("", {}, {}))
         if level not in levels:
             return ""
         first = {one: starts.get(one, _start(rule)) for one, rule in levels.items()}
         at = self._at[count]
+        if key not in self._begun:
+            self._begun.add(key)
+            for one in starts:
+                at.pop(one, None)
         at[level] = at[level] + 1 if level in at else first[level]
         for deeper in [one for one in at if one > level and _starts_after(levels.get(one), level)]:
             del at[deeper]
@@ -358,6 +353,18 @@ class _Numbers:
                 form = "decimal" if in_digits else _format(levels[one])
                 text = text.replace(f"%{one + 1}", _written(at.get(one, first[one]), form))
         return " ".join(text.split())
+
+    def _place(self, paragraph: Any) -> tuple[str | None, int]:
+        """The list a paragraph is in, and its level there."""
+        if paragraph.find(f"{_W}pPr/{_W}rPr/{_W}del") is not None:
+            return None, 0  # it was taken out, and is still in the file
+        rule = self._reader.said_of(paragraph, "pPr/numPr")
+        if rule is None:
+            return None, 0
+        key = _value_of(rule.find(f"{_W}numId"))  # 0 takes it out of its style's list
+        if key is None and (styled := self._of_the_style(paragraph)) is not None:
+            key = _value_of(styled.find(f"{_W}numId"))
+        return key, int(_value_of(rule.find(f"{_W}ilvl")) or 0)
 
     def _of_the_style(self, paragraph: Any) -> Any:
         """The rule of the paragraph's style, when its own names a level and no list."""

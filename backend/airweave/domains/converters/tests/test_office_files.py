@@ -18,6 +18,7 @@ from airweave.domains.converters.grid import Merged, to_markdown
 from airweave.domains.converters.readable import PASSWORD, why_not
 from airweave.domains.converters.registry import ConverterRegistry
 from airweave.domains.converters.spreadsheet import NOT_WORKED_OUT, decoded, read_csv, shown
+from airweave.domains.converters.symbols import in_signs
 from airweave.domains.converters.text_extractors import doc
 from airweave.domains.converters.text_extractors.doc import extract_doc_text
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError
@@ -150,15 +151,52 @@ def test_what_is_said_of_a_table_is_not_its_names() -> None:
     assert to_markdown(of_plans).startswith("| Age | Plan 2025 |  |")
 
 
-def test_rows_after_a_blank_one_are_under_the_names_above() -> None:
-    """🔴 "Oxygen | 50 | 70": the empty column went, and 70 was no longer the ICU's (review)."""
+def test_what_comes_after_a_blank_row_has_not_the_names_above() -> None:
+    """🔴 A premium stood under "ICU" (review). Its empty columns stay: 70 is the third's."""
     rows = [["Item", "General", "Private", "ICU"], ["Bed", "1", "2", "3"], ["", "", "", ""]]
-    rows += [["Oxygen", "50", "", "70"], ["", "", "", ""], ["City", "PIN", "", ""], ["Pune", "411001", "", ""]]
+    rows += [["Oxygen", "50", "", "70"], ["", "", "", ""], ["Sum insured", "300000", "500000", ""]]
+    rows += [["Age 61-65", "21000", "26000", ""], ["", "", "", ""], ["City", "PIN", "", ""]]
+    rows += [["Pune", "411001", "", ""]]
     assert to_markdown(rows).split("\n\n") == [
         "| Item | General | Private | ICU |\n| --- | --- | --- | --- |\n| Bed | 1 | 2 | 3 |",
-        "| Item | General | Private | ICU |\n| --- | --- | --- | --- |\n| Oxygen | 50 |  | 70 |",
+        "| Oxygen | 50 |  | 70 |\n| --- | --- | --- | --- |",
+        "| Sum insured | 300000 | 500000 |  |\n| --- | --- | --- | --- |\n"
+        "| Age 61-65 | 21000 | 26000 |  |",
         "| City | PIN |\n| --- | --- |\n| Pune | 411001 |",
     ]
+
+
+def test_a_list_that_a_blank_row_parts_goes_on_by_its_numbers() -> None:
+    """The splitter's own proof gives it the names."""
+    rows = [["No", "Hospital", "City"], *([str(n), f"H{n}", "Pune"] for n in range(1, 4)), [""] * 3]
+    rows += [[str(n), f"H{n}", "Delhi"] for n in range(4, 7)]
+    assert all("| No | Hospital | City |" in piece.text for piece in tables.cut(to_markdown(rows)))
+
+
+def test_names_in_two_lines_stay_together() -> None:
+    """🔴 "3 Lakh | 5 Lakh" was taken off: nothing said which 4000 is whose (review)."""
+    rows = [["", "3 Lakh", "", "5 Lakh", ""], ["Age", "Individual", "Floater", "Individual", "Floater"]]
+    rows += [["18-25", "4000", "7000", "5000", "9000"]]
+    for merged in ([], [Merged(0, 0, 1, 2), Merged(0, 0, 3, 4)]):
+        assert to_markdown(rows, merged).split("\n")[:3] == [
+            "|  | 3 Lakh |  | 5 Lakh |  |",
+            "| --- | --- | --- | --- | --- |",
+            "| Age | Individual | Floater | Individual | Floater |",
+        ]
+
+
+def test_merged_cells_just_under_the_names_are_filled() -> None:
+    rows = [["Benefit", "Plans", "", "", "Remark"], ["Dental", "Not covered", "", "", "b"]]
+    rows += [["Eye", "Up to 5000", "", "", "c"], ["ICU CHARGES", "", "", "", ""], ["", "1", "2", "3", ""]]
+    merged = [Merged(0, 0, 1, 3), Merged(1, 1, 1, 3), Merged(2, 2, 1, 3), Merged(3, 3, 0, 2)]
+    assert to_markdown(rows, merged).split("\n")[2:] == [
+        "| Dental | Not covered | Not covered | Not covered | b |",
+        "| Eye | Up to 5000 | Up to 5000 | Up to 5000 | c |",
+        "| ICU CHARGES |  |  |  |  |",  # a heading, that the splitter repeats
+        "|  | 1 | 2 | 3 |  |",
+    ]
+    down = [["Dept", "Service", "Rate"], ["Cardio", "ECG", "300"], ["", "Echo", "1500"]]
+    assert "| Cardio | Echo | 1500 |" in to_markdown(down, [Merged(1, 2, 0, 0)])
 
 
 # ── Excel and CSV ────────────────────────────────────────────────────
@@ -195,6 +233,11 @@ def test_rows_after_a_blank_one_are_under_the_names_above() -> None:
         (1200000, '0.0,,"M"', "1.2M"),
         (411001, "000 000", "411 001"),
         (0.5, "# ?/?", "0.5"),
+        (12500, "# ??/??", "12500"),
+        (41001, "@", "41001"),
+        (45000, "dd-mmm-yy", "45000"),
+        (1234567, "# ##0", "1234567"),
+        (-500, '#,##0.00" Dr";(#,##0.00)" Dr"', "-500.00 Dr"),
         (1234.5678, "0.00E+00", "1234.5678"),
         (dt.timedelta(hours=26, minutes=5), "[h]:mm", "26:05"),
         (1234567890123, "General", "1234567890123"),
@@ -294,6 +337,11 @@ async def test_a_tick_is_a_tick(tmp_path: Path) -> None:
         parse_xml(f'<w:r {nsdecls("w")}><w:sym w:font="Wingdings" w:char="F0FB"/></w:r>')
     )
     assert "| Dental treatment after an accident | ✓ | ✗ |" in await _read(_save(document, tmp_path))
+
+
+def test_the_digits_of_the_font_symbol() -> None:
+    assert in_signs("\xb3 18, 5%", "Symbol") == "≥ 18, 5%"
+    assert in_signs("x", "Wingdings") == "[symbol]"
 
 
 async def test_one_stray_cell_does_not_fill_the_memory(tmp_path: Path) -> None:
@@ -534,6 +582,21 @@ async def test_a_clause_has_the_number_that_was_set(tmp_path: Path) -> None:
     ]  # fmt: skip
 
 
+async def test_only_the_level_that_is_named_starts_again(tmp_path: Path) -> None:
+    document = Document()
+    _numbered(document, [("decimal", "%1."), ("decimal", "%1.%2")])
+    document.part.numbering_part.element.append(
+        parse_xml(
+            f'<w:num {nsdecls("w")} w:numId="79"><w:abstractNumId w:val="77"/><w:lvlOverride w:ilvl="1">'
+            '<w:startOverride w:val="5"/></w:lvlOverride></w:num>'
+        )
+    )
+    for text, level, number in (("One", 0, 77), ("Two", 0, 77), ("a", 1, 77), ("b", 1, 79), ("c", 1, 79)):
+        _point(document, f"{text} is a clause of its own", level, number=number)
+    said = (await _read(_save(document, tmp_path))).split("\n\n")
+    assert [one.split()[0] for one in said] == ["1.", "2.", "2.1", "2.5", "2.6"]
+
+
 async def test_frames_in_frames_end(tmp_path: Path) -> None:
     """🔴 Each was read twice: thirty of them, one in the other, would not have ended (review)."""
     document = Document()
@@ -586,6 +649,21 @@ def test_the_cells_of_an_old_word_table_stand_by_their_edges() -> None:
         "| Bed | 500 for both | 500 for both | 3000 |",
         "| Nursing | 100 |  | 300 |",
         "| Nursing | 110 |  | 310 |",
+    ]
+
+
+def test_an_old_word_table_that_a_hand_drew() -> None:
+    """Edges moved a little, and a second table directly after the first (review)."""
+    zeros = (0, 0, 0)
+    rows = [
+        (["Item", "General", "ICU"], doc._Cells((0, 2000, 4000, 6000), zeros)),
+        (["Bed", "1", "2"], doc._Cells((100, 2100, 4100, 6100), zeros)),
+        (["Drip", "3", "4"], doc._Cells((0, 2000, 4300, 6000), zeros)),
+        (["Plan", "Premium"], doc._Cells((0, 3000, 6000), (0, 0))),
+    ]
+    assert doc._table(rows).split("\n\n") == [
+        "| Item | General | ICU |\n| --- | --- | --- |\n| Bed | 1 | 2 |\n| Drip | 3 | 4 |",
+        "| Plan | Premium |\n| --- | --- |",
     ]
 
 

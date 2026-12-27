@@ -22,6 +22,8 @@ _FONTS: dict[str, dict[int, str]] = {
         0xAE: "→", 0x61: "α", 0x62: "β", 0x6D: "μ", 0xD6: "√", 0xA5: "∞", 0xE5: "Σ",
     },
 }  # fmt: skip
+#: What the font Symbol writes as any other does: "≥ 18", "5%".
+_ORDINARY = frozenset("0123456789%()+,./<=>:;!?&[]{}|")
 #: For a code that is not above: something is there, and an AI must not take it for nothing.
 UNKNOWN = "[symbol]"
 
@@ -34,7 +36,10 @@ def is_picture_font(name: str | None) -> bool:
 def sign(code: int, font: str | None) -> str:
     """The sign of a code (Office adds 0xF000 to it) in a picture font."""
     code = code - 0xF000 if 0xF000 <= code <= 0xF0FF else code
-    known = _FONTS.get((font or "").strip().lower(), {})
+    name = (font or "").strip().lower()
+    known = _FONTS.get(name, {})
+    if name == "symbol" and chr(code) in _ORDINARY:
+        return chr(code)
     return known.get(code) or (chr(code) if not known and code > 0x20 else UNKNOWN)
 
 
