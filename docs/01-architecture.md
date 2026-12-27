@@ -61,6 +61,12 @@ Every API request sets the gateway tenant to the request's organization
 5. Conversion: PDFs and Office files go to OCR. With `LLM_GATEWAY_URL` set, one request
    per part to the gateway's `/v1/ocr` (task `knowledge.read`, document inline as a
    data URL). Page starts are recorded (`domains/ocr/pages.py`).
+   Word, Excel and CSV are read here, without an AI (`domains/converters`): `.docx` in its own order, with the clause numbers
+   that Word counts itself (`text_extractors/docx.py`); `.doc` by its piece table (`text_extractors/doc.py`); `.xlsx`, `.xls` and
+   `.csv` as the sheet shows them, without hidden sheets and columns (`spreadsheet.py`). All their tables are written by one
+   module (`grid.py`), in the form that `tables.py` cuts. They have no page numbers. Not read: pictures in them, and in a `.doc` the
+   numbers that Word counts. What cannot be read (a password, a damaged file, another kind than its name says) is refused at
+   upload with what to do (`readable.py`); from other sources it is left out and logged.
 6. Cutting into pieces (`platform/chunkers/document.py`). A Markdown table, in any kind of document, is cut by `tables.py`: whole if
    it fits 2,000 characters, else between its rows, with its title, its column names and the group a row stands under on every piece;
    one that goes on over a page without its names

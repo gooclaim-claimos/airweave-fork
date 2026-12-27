@@ -86,6 +86,7 @@ Gooclaim changes, by area:
 | Public collections | `collection.is_public`; reads OR in Public collections; search ranks own + Public collections in one Vespa query | `crud/crud_collection.py`, `domains/search/adapters/vector_db/vespa_client.py`, migration `0001` |
 | Native Upload | New source `gooclaim_upload` and `/uploads/*` routes; buckets at `STORAGE_PATH/uploads/{organization_id}/{bucket}`; the original is never handed to the pipeline (it would be deleted) | `platform/sources/gooclaim_upload.py`, `api/v1/endpoints/uploads.py`, migration `0004` |
 | AWS S3 source | New source `s3` (also S3-compatible stores), with Bedrock-style `.metadata.json` sidecars | `platform/sources/s3.py` |
+| Word, Excel, CSV | Read as their reader sees them: order, clause numbers, a formula's result, merged cells; what cannot be read is refused at upload (T560) | `domains/converters/` (`grid.py`, `spreadsheet.py`, `readable.py`, `text_extractors/`) |
 | Tables | A long table is cut between its rows; every piece has its title and column names (T560) | `platform/chunkers/tables.py`, `document.py` |
 | Clauses, sections, questions | Text is cut at its headings and numbered clauses; every piece says what it stands under (T560) | `platform/chunkers/sections.py`, `pages.py`, `paid.py` |
 | Whose document it is | A piece is searched and embedded under its document's name and opening, and a line in English if it is in another script; none of it is in the text an answer quotes (T560) | `domains/sync_pipeline/search_context.py`, `vespa/app/schemas/base_entity.sd` (`search_text`) |

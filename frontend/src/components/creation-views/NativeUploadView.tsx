@@ -45,9 +45,10 @@ interface UploadFileResponse extends UploadListItem {
   stored_path: string;
 }
 
+// The same list as the backend's (gooclaim_upload.py): a test there holds the two together.
 const SUPPORTED_EXTS = [
-  '.pdf', '.docx', '.doc', '.pptx', '.txt', '.md',
-  '.html', '.htm', '.csv', '.json',
+  '.pdf', '.docx', '.doc', '.pptx', '.xlsx', '.xls', '.csv',
+  '.txt', '.md', '.html', '.htm', '.json',
 ];
 
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -112,7 +113,7 @@ export const NativeUploadView: React.FC<NativeUploadViewProps> = ({ humanReadabl
   const uploadOne = async (file: File): Promise<UploadFileResponse> => {
     const ext = '.' + (file.name.split('.').pop() || '').toLowerCase();
     if (!SUPPORTED_EXTS.includes(ext)) {
-      throw new Error(`Unsupported extension ${ext}. Supported: ${SUPPORTED_EXTS.join(', ')}`);
+      throw new Error(`${file.name}: ${ext} files cannot be read. Use ${SUPPORTED_EXTS.join(', ')}.`);
     }
     if (file.size === 0) {
       throw new Error(`${file.name} is empty.`);
@@ -129,8 +130,11 @@ export const NativeUploadView: React.FC<NativeUploadViewProps> = ({ humanReadabl
       form,
     );
     if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(`Upload failed (HTTP ${resp.status}): ${text}`);
+      // What to do about the file is in `detail` ("The file has a password. …").
+      const detail = await resp.json().then((body) => body?.detail, () => null);
+      throw new Error(
+        typeof detail === 'string' ? `${file.name}: ${detail}` : `${file.name} was not uploaded (HTTP ${resp.status}).`,
+      );
     }
     return (await resp.json()) as UploadFileResponse;
   };
@@ -138,15 +142,18 @@ export const NativeUploadView: React.FC<NativeUploadViewProps> = ({ humanReadabl
   const handleFiles = async (files: FileList | File[]) => {
     setErrorMsg(null);
     setIsUploading(true);
+    const refused: string[] = [];
     try {
-      const list = Array.from(files);
-      for (const f of list) {
-        await uploadOne(f);
+      // One file that is refused does not keep the others out.
+      for (const f of Array.from(files)) {
+        try {
+          await uploadOne(f);
+        } catch (err) {
+          refused.push(err instanceof Error ? err.message : `${f.name} was not uploaded.`);
+        }
       }
       await refreshList();
-    } catch (err) {
-      console.error('NativeUploadView: upload error', err);
-      setErrorMsg(err instanceof Error ? err.message : 'Upload failed.');
+      if (refused.length) setErrorMsg(refused.join('\n'));
     } finally {
       setIsUploading(false);
     }
@@ -227,7 +234,7 @@ export const NativeUploadView: React.FC<NativeUploadViewProps> = ({ humanReadabl
             Drop files here or <span className="text-sky-600 dark:text-sky-400">browse</span>
           </p>
           <p className={cn('text-xs mt-1', isDark ? 'text-gray-500' : 'text-gray-500')}>
-            PDF · DOCX · PPTX · TXT · MD · HTML · CSV · JSON · up to 50 MB
+            PDF · Word · Excel · CSV · PowerPoint · TXT · MD · HTML · JSON · up to 50 MB
           </p>
           <input
             ref={fileInputRef}
@@ -252,7 +259,7 @@ export const NativeUploadView: React.FC<NativeUploadViewProps> = ({ humanReadabl
         {errorMsg && (
           <div className="flex items-start gap-2 mt-3 px-3 py-2 rounded-md bg-red-50 dark:bg-red-950 text-sm text-red-800 dark:text-red-200">
             <X className="w-4 h-4 mt-0.5 flex-shrink-0" />
-            <div className="flex-1 break-words">{errorMsg}</div>
+            <div className="flex-1 break-words whitespace-pre-line">{errorMsg}</div>
             <button
               onClick={() => setErrorMsg(null)}
               className="text-red-700 dark:text-red-300 hover:underline text-xs"

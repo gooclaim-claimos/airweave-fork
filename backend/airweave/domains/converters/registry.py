@@ -12,9 +12,14 @@ from airweave.domains.converters.html import HtmlConverter
 from airweave.domains.converters.pdf import PdfConverter
 from airweave.domains.converters.pptx import PptxConverter
 from airweave.domains.converters.protocols import ConverterRegistryProtocol
+from airweave.domains.converters.spreadsheet import (
+    SpreadsheetConverter,
+    read_csv,
+    read_xls,
+    read_xlsx,
+)
 from airweave.domains.converters.txt import TxtConverter
 from airweave.domains.converters.web import WebConverter
-from airweave.domains.converters.xlsx import XlsxConverter
 from airweave.domains.ocr.protocols import OcrProvider
 
 
@@ -39,7 +44,6 @@ class ConverterRegistry(ConverterRegistryProtocol):
         pptx = PptxConverter(ocr_provider=ocr_provider)
         html = HtmlConverter()
         txt = TxtConverter()
-        xlsx = XlsxConverter()
         code = CodeConverter()
         self._web = WebConverter()
 
@@ -50,7 +54,9 @@ class ConverterRegistry(ConverterRegistryProtocol):
             ".docx": docx,
             ".pptx": pptx,
             # Spreadsheets
-            ".xlsx": xlsx,
+            ".xlsx": SpreadsheetConverter(read_xlsx),
+            ".xls": SpreadsheetConverter(read_xls),
+            ".csv": SpreadsheetConverter(read_csv),
             # HTML
             ".html": html,
             ".htm": html,

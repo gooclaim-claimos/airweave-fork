@@ -64,11 +64,13 @@ from airweave.platform.http_client.airweave_client import AirweaveHttpClient
 from airweave.platform.sources._base import BaseSource
 from airweave.schemas.source_connection import AuthenticationMethod
 
-# File extensions whose contents the converter chain knows how to extract.
+# File extensions whose contents the converter chain knows how to extract: a test holds each to
+# that (🔴 ".csv" was here for a month and had no converter).
 # Anything outside this set is skipped (with a warning) so a stray
 # `.DS_Store` or partial upload doesn't propagate into the index.
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
-    {".pdf", ".docx", ".doc", ".pptx", ".txt", ".md", ".html", ".htm", ".csv", ".json"}
+    {".pdf", ".docx", ".doc", ".pptx", ".xlsx", ".xls", ".csv", ".txt", ".md", ".html", ".htm"}
+    | {".json"}
 )
 
 # Sidecar file the upload endpoint writes next to every uploaded file —

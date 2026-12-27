@@ -71,6 +71,7 @@ python-docx = "^1.2.0"
 python-pptx = "^1.0.2"
 olefile = "^0.47"
 openpyxl = "^3.1.5"
+xlrd = "^2.0.1"  # Gooclaim: .xls, which hospitals still send
 pillow = "^11.0.0"
 chonkie = {extras = ["code", "semantic"], version = "^1.4.0"}
 prometheus-client = "^0.21.0"

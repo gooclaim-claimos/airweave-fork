@@ -35,6 +35,7 @@ from airweave.api.context import ApiContext
 from airweave.api.deps import Inject
 from airweave.api.router import TrailingSlashRouter
 from airweave.domains.collections.protocols import CollectionServiceProtocol
+from airweave.domains.converters.readable import why_not
 from airweave.domains.source_connections.protocols import SourceConnectionServiceProtocol
 from airweave.platform.sources.gooclaim_labels import detect_uins, first_pages_text, labels_of
 from airweave.platform.sources.gooclaim_upload import (
@@ -317,6 +318,9 @@ async def upload_file(
                 f"(got {len(body)} bytes)."
             ),
         )
+
+    if reason := why_not(body, ext):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=reason)
 
     upload_id = str(uuid.uuid4())
     stored_name = f"{upload_id}__{original_name}"

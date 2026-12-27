@@ -8,9 +8,9 @@ from airweave.domains.converters.doc import DocConverter
 from airweave.domains.converters.html import HtmlConverter
 from airweave.domains.converters.pdf import PdfConverter
 from airweave.domains.converters.registry import ConverterRegistry
+from airweave.domains.converters.spreadsheet import SpreadsheetConverter
 from airweave.domains.converters.txt import TxtConverter
 from airweave.domains.converters.web import WebConverter
-from airweave.domains.converters.xlsx import XlsxConverter
 
 
 class TestConverterRegistry:
@@ -24,7 +24,7 @@ class TestConverterRegistry:
         assert isinstance(registry.for_extension(".doc"), DocConverter)
         assert isinstance(registry.for_extension(".html"), HtmlConverter)
         assert isinstance(registry.for_extension(".txt"), TxtConverter)
-        assert isinstance(registry.for_extension(".xlsx"), XlsxConverter)
+        assert isinstance(registry.for_extension(".xlsx"), SpreadsheetConverter)
         assert isinstance(registry.for_extension(".py"), CodeConverter)
 
     def test_unknown_extension_returns_none(self):

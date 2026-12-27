@@ -43,7 +43,7 @@ The engine and Orion do not call the backend; they call the MCP.
 
 | Method & path | Notes |
 |---|---|
-| `POST /uploads/{connection_id}` | Multipart `file` (+ optional `description`). ≤ 50 MiB. Extensions: `.pdf .docx .doc .pptx .txt .md .html .htm .csv .json`, otherwise 415. Writes the file and a `.gooclaim.json` sidecar into the caller's bucket `connection_id` |
+| `POST /uploads/{connection_id}` | Multipart `file` (+ optional `description`). ≤ 50 MiB. Extensions: `.pdf .docx .doc .pptx .xlsx .xls .csv .txt .md .html .htm .json`, otherwise 415; a file with a password, damaged, or of another kind than its name says: 422, and `detail` says what to do. Writes the file and a `.gooclaim.json` sidecar into the caller's bucket `connection_id` |
 | `GET /uploads/{connection_id}` | Lists the bucket's uploads |
 | `POST /uploads/{connection_id}/commit` | Form: `collection_name` (4–64), optional `description`, `audience` (`members` / `staff`; required when the collection does not exist yet, must match when it does). Creates or reuses the collection (`readable_id` = `connection_id`) and its `gooclaim_upload` connection, then starts a sync |
 
