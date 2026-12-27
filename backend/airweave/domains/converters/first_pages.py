@@ -11,6 +11,7 @@ from airweave.core import aside
 
 #: How much of a document is read for its UIN — it is printed on the first pages.
 FIRST_PAGES = 2
+#: Of a text file, and of each page: a real one has a few thousand.
 _TEXT_CHARS = 20_000
 _TEXT_EXTENSIONS = frozenset({".txt", ".md", ".html", ".htm", ".csv", ".json"})
 #: Seconds. Two real pages take well under one.
@@ -43,4 +44,4 @@ def _read(path: str) -> str:
 
     with fitz.open(path) as document:
         pages = range(min(FIRST_PAGES, len(document)))
-        return "\n".join(document[page].get_text() for page in pages)[:_TEXT_CHARS]
+        return "\n".join(document[page].get_text()[:_TEXT_CHARS] for page in pages)

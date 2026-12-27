@@ -18,6 +18,7 @@ from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
 
 from airweave.api.v1.endpoints import upload_labels, uploads
+from airweave.core import aside
 from airweave.core.config import settings
 from airweave.domains.storage.paths import StoragePaths
 from airweave.platform.sources.gooclaim_labels import DocumentLabels, detect_uins
@@ -102,6 +103,23 @@ async def test_a_general_document_applies_to_every_member_and_carries_no_product
         ctx=_ctx(),
     )
     assert (got.product_uins, got.applies_to) == ([], "general")
+
+
+async def test_a_pdf_that_is_not_read_in_time_is_uploaded_without_a_suggestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def too_slow(*_: object) -> str:
+        raise aside.NotOpened("TimeoutError")
+
+    monkeypatch.setattr(aside, "run", too_slow)
+    await uploads.upload_file(
+        connection_id="policy-docs",
+        file=UploadFile(file=io.BytesIO(_pdf(f"UIN: {UIN}")), filename="wording.pdf"),
+        description=None,
+        ctx=_ctx(),
+    )
+    listed = (await uploads.list_uploads(connection_id="policy-docs", ctx=_ctx())).items
+    assert [(item.file_name, item.detected_uins) for item in listed] == [("wording.pdf", [])]
 
 
 def test_only_an_irdai_uin_is_a_product_label() -> None:

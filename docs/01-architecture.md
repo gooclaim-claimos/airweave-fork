@@ -52,7 +52,7 @@ Every API request sets the gateway tenant to the request's organization
 
 1. Upload: `POST /uploads/{bucket}` writes the file and a `.gooclaim.json` sidecar to
    `STORAGE_PATH/uploads/{organization_id}/{bucket}/`. The product numbers (UIN) printed on the first two pages are suggested to the
-   tenant (`converters/first_pages.py`); the file is opened for them in a process of its own, 10 seconds and 900 MB at most
+   tenant (`converters/first_pages.py`); the file is opened for them in a process of its own, 10 seconds and (on Linux) 900 MB at most
    (`core/aside.py`). After that it is uploaded all the same, without a suggestion.
 2. Commit: `POST /uploads/{bucket}/commit` creates or reuses the collection
    (`readable_id` = bucket) and a `gooclaim_upload` source connection, then starts a sync.

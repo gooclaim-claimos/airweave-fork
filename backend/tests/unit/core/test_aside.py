@@ -59,6 +59,31 @@ async def test_what_takes_too_long_is_stopped_with_its_process() -> None:
     assert await aside.run(20, len, "next") == 4
 
 
+async def test_a_process_that_starts_slowly_is_not_held_against_the_file() -> None:
+    """🔴 A start that was cut off left its process behind for good (review)."""
+    for _ in range(3):
+        with pytest.raises(aside.NotOpened):
+            await aside.run(0.01, time.sleep, 60)
+    said = subprocess.run(["ps", "-A", "-o", "ppid=,command="], capture_output=True, text=True)
+    mine = [line for line in said.stdout.splitlines() if line.split()[:1] == [str(os.getpid())]]
+    assert not [line for line in mine if "anyio.to_process" in line]
+
+
+async def test_a_file_whose_turn_does_not_come_is_left_unread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two slow files must not hold up everybody's uploads behind them."""
+    monkeypatch.setattr(aside, "_TURN_WITHIN", 0.3)
+    slow = [asyncio.create_task(aside.run(1.5, time.sleep, 60)) for _ in range(2)]
+    await asyncio.sleep(0.1)
+    with pytest.raises(aside.NotOpened, match="no turn"):
+        await aside.run(20, len, "next")
+    assert all(
+        isinstance(e, aside.NotOpened) for e in await asyncio.gather(*slow, return_exceptions=True)
+    )
+    assert await aside.run(20, len, "next") == 4
+
+
 async def test_a_crash_ends_the_other_process_only() -> None:
     with pytest.raises(aside.NotOpened, match="BrokenWorkerProcess"):
         await aside.run(20, os.abort)
@@ -79,7 +104,7 @@ async def test_a_file_that_wants_all_memory_does_not_get_it() -> None:
 async def test_a_slow_pdf_is_left_unread_and_the_backend_answers_meanwhile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """🔴 One upload stopped every answer for 64 seconds (dev, 2026-12-27)."""
+    """🔴 One upload stopped every answer for a minute (dev, 2026-12-27)."""
     monkeypatch.setattr(first_pages, "_WITHIN", 2.0)
     path = tmp_path / "slow.pdf"
     path.write_bytes(slow_pdf(depth=9))
