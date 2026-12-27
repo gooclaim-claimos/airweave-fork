@@ -25,7 +25,7 @@ from typing import Dict, List, Optional
 import httpx
 import pytest
 import pytest_asyncio
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 
 # ── Lightweight response models (mirrors API shape, no backend import) ──
