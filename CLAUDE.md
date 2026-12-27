@@ -39,7 +39,7 @@ backend/airweave/            FastAPI app (Python 3.13, Poetry)
   platform/chunkers/sections.py text cut at headings and clauses, the headings over it on every piece
   platform/sources/gooclaim_upload.py, s3.py   Gooclaim connectors
   domains/temporal/worker/   Temporal worker (python -m airweave.domains.temporal.worker)
-backend/alembic/versions/    0000 upstream baseline + 0001-0004 Gooclaim (run on backend start)
+backend/alembic/versions/    0000 upstream baseline + 0001-0004 Gooclaim (run by `gooclaim_prepare`)
 backend/tests/               unit / integration / e2e
 backend/airweave/**/tests/   colocated domain tests (second test tree)
 frontend/                    React/Vite; .env.production sets VITE_GOOCLAIM_MODE=true
@@ -96,11 +96,9 @@ run the checks locally before pushing.
 
 ## Deploy (dev)
 
-AWS EC2, `docker compose` from `docker/`. Backend and worker bind-mount `../backend:/app`:
-deploy = copy committed files (`git archive <sha> ...`) + recreate `backend temporal-worker`
-with `--env-file ../.env`. Without it compose runs the **upstream** image with an empty
-`SVIX_JWT_SECRET` and the backend crash-loops. The box's compose and `.env` differ from
-the repo — never copy the repo compose over them. Frontend = image in `FRONTEND_IMAGE`.
+AWS EC2, `docker compose` from `docker/`. `prepare`, `backend` and `temporal-worker` are ONE image (`/Dockerfile`), the one the
+test environment runs; no code is mounted over it. Deploy = build the commit's image, its name in `BACKEND_IMAGE` in `.env`, `up -d`.
+Always `--env-file ../.env`. The instance runs this compose file. Frontend = image in `FRONTEND_IMAGE`.
 See `docs/06-deployment.md`.
 
 ## Do not touch without discussion

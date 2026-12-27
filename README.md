@@ -197,8 +197,8 @@ docker compose --env-file ../.env --profile frontend up -d frontend   # UI
 ```
 
 `--env-file ../.env` is required: compose reads `${BACKEND_IMAGE}`, `${SVIX_JWT_SECRET}`
-and the other `${...}` values from it. Without it the backend and worker start on the
-**upstream** image with an empty Svix secret (see [Deployment](#deployment)).
+and the other `${...}` values from it, and refuses without them. The image is built here:
+`docker build -t sources .`, then `BACKEND_IMAGE=sources` in `.env`.
 
 Backend: `http://localhost:8001` (API docs at `/docs`) · UI: `http://localhost:8080` ·
 Temporal UI: `http://localhost:8088`.
@@ -248,7 +248,7 @@ backend/                 FastAPI app, sync pipeline, Temporal worker (python -m 
   tests/                                   tests/unit, tests/integration, tests/e2e
 frontend/                React/Vite UI; .env.production sets VITE_GOOCLAIM_MODE=true
 docker/docker-compose.yml                  the stack Gooclaim runs
-vespa/app/                                 Vespa application package (deployed by vespa-init)
+vespa/app/                                 Vespa application package (in the image, deployed by `prepare`)
 helm/datasources-*/                        Kubernetes charts — not used by the running environment
 fern/, mcp/, connect/, monke/              upstream (docs site, MCP server, Connect widget, connector E2E)
 ```
@@ -302,9 +302,9 @@ Compose-only: `BACKEND_IMAGE`, `FRONTEND_IMAGE`, `API_URL`, `ENVIRONMENT`.
 
 | Store | What | Notes |
 |---|---|---|
-| Postgres (`airweave` DB) | organizations, collections (`audience`, `is_public`), source connections, syncs, API keys (`is_master`) | Alembic runs on backend start; revisions `0000` (upstream baseline) → `0004` |
+| Postgres (`airweave` DB) | organizations, collections (`audience`, `is_public`), source connections, syncs, API keys (`is_master`) | Alembic runs in `prepare`; revisions `0000` (upstream baseline) → `0004` |
 | Postgres (`svix` DB) | Svix webhook state | Created by `docker/init-scripts` |
-| Vespa | chunks with embeddings, `data_sources_system_metadata_*` fields, `page_start` / `page_end` | Application package `vespa/app`, deployed by `vespa-init` |
+| Vespa | chunks with embeddings, `data_sources_system_metadata_*` fields, `page_start` / `page_end` | Application package `vespa/app`, deployed by `prepare` |
 | `local_storage` volume | Native Upload buckets `uploads/{organization_id}/{bucket}/`, each file with a `.gooclaim.json` sidecar | Mounted in **both** backend and worker |
 | Redis | pub/sub, caches, Svix queue | |
 | Temporal | sync workflows (task queue `airweave-sync-queue`) | |
@@ -358,9 +358,8 @@ triggers on `develop`). Run the checks locally before every push. More:
 On dev, the stack runs on an AWS EC2 instance with `docker compose` from
 `docker/docker-compose.yml`, next to the LiteLLM gateway.
 
-- The backend and worker **bind-mount** `../backend:/app`, so a backend change is
-  deployed by copying the committed files (`git archive`) into place and recreating
-  `backend` and `temporal-worker`. Alembic migrations run when the backend starts.
+- `prepare`, `backend` and `temporal-worker` are one image (`/Dockerfile`), the same that the test environment runs; no code is
+  mounted over it. `prepare` brings the tables and the search schema to its version before the others start.
 - The frontend is an image (`FRONTEND_IMAGE` in `.env`) built from `frontend/`; keep the
   previous image for rollback.
 - Always pass the env file:
@@ -368,16 +367,10 @@ On dev, the stack runs on an AWS EC2 instance with `docker compose` from
   ```bash
   cd docker
   docker compose --env-file ../.env -f docker-compose.yml config | grep image   # check first
-  docker compose --env-file ../.env -f docker-compose.yml \
-    up -d --no-deps --force-recreate backend temporal-worker
+  docker compose --env-file ../.env -f docker-compose.yml up -d prepare backend temporal-worker
   ```
 
-  Without `--env-file ../.env`, compose falls back to
-  `ghcr.io/airweave-ai/airweave-backend:latest` and sets `SVIX_JWT_SECRET` to empty,
-  which overrides the `env_file` value; the backend then fails settings validation and
-  crash-loops.
-- The live compose file and `.env` on the instance may differ from the repo (for example
-  the Temporal namespace). Do not copy the repo's compose over them.
+  Without it compose refuses: `BACKEND_IMAGE` has no default.
 
 Full runbook: [docs/06-deployment.md](docs/06-deployment.md).
 

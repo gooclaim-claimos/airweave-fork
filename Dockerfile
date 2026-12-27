@@ -1,5 +1,5 @@
-# Gooclaim: the image of Data Sources for a cluster: its API, its worker and what brings its stores up to date
-# (`python -m airweave.gooclaim_prepare`), all from one image. The box on dev runs backend/Dockerfile with the code mounted over it.
+# Gooclaim: the one image of Data Sources, on dev (docker/docker-compose.yml) and in a cluster: its API, its worker and what
+# brings its stores up to date (`python -m airweave.gooclaim_prepare`).
 #
 #   docker build -t sources .
 #   docker build --target tests .     its own unit tests, in that image: the release (gooclaim-infra) keeps no image without them
@@ -52,6 +52,8 @@ FROM image AS tests
 COPY --from=test-libraries /libraries /libraries
 # One test holds the two copies of the search store's application together.
 COPY helm/datasources-vespa/files/app/ /helm/datasources-vespa/files/app/
+# And one holds dev to this image.
+COPY docker/docker-compose.yml /docker/docker-compose.yml
 RUN python -m pytest -q -n 4 -p no:cacheprovider tests/unit airweave
 
 # The last one is what `docker build` makes when no other is asked for.

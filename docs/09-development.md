@@ -24,7 +24,8 @@ Flow for changes: `feature|fix|chore|docs/<x>` → `release/dev` → `release/ua
 ```bash
 cd backend && poetry install          # Python 3.13
 cd ../frontend && npm install
-cd ../docker && docker compose --env-file ../.env up -d
+cd .. && docker build -t sources .    # then BACKEND_IMAGE=sources in .env
+cd docker && docker compose --env-file ../.env up -d
 ```
 
 Run the backend outside Docker against the compose services:

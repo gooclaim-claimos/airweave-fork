@@ -1,7 +1,8 @@
 # docker-compose.yml
-# Used for "clone & run" deployment scenario
-# Started by ./start.sh with auto-generated .env
-# NOTE: Run ./start.sh first to populate .env with generated secrets
+# Started by hand with an .env (docs/06-deployment.md); ./start.sh makes one for a laptop.
+#
+# Gooclaim: `prepare`, `backend` and `temporal-worker` are ONE image, /Dockerfile, the same that a cluster runs
+# (gooclaim-infra, platform/k8s/services/sources.yaml). Nothing is mounted over its code: what was tested is what runs.
 
 services:
   postgres:
@@ -44,10 +45,34 @@ services:
       timeout: 5s
       retries: 5
 
+  # What a deploy does first, once: the database's tables, the search store's application (vespa/app, in the image).
+  # The two below start only when it has ended well.
+  prepare:
+    container_name: airweave-prepare
+    image: ${BACKEND_IMAGE:?the image of this commit, see docs/06-deployment.md}
+    command: [ "python", "-m", "airweave.gooclaim_prepare" ]
+    env_file:
+      - ../.env
+    environment:
+      - POSTGRES_HOST=postgres
+      - REDIS_HOST=redis
+      - VESPA_URL=http://vespa
+      - VESPA_PORT=8081
+      - VESPA_CONFIG_URL=http://vespa:19071
+      - ENVIRONMENT=${ENVIRONMENT:-local}
+      - LOCAL_DEVELOPMENT=${LOCAL_DEVELOPMENT:-true}
+      - SVIX_JWT_SECRET=${SVIX_JWT_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vespa:
+        condition: service_healthy
+    restart: "no"
+
   backend:
     container_name: airweave-backend
-    # Use pre-built image of latest release, or override with BACKEND_IMAGE env var for testing
-    image: ${BACKEND_IMAGE:-ghcr.io/airweave-ai/airweave-backend:latest}
+    # Never a default: without --env-file it was the upstream company's image, on our data.
+    image: ${BACKEND_IMAGE:?the image of this commit, see docs/06-deployment.md}
     # Import all variables from .env file
     env_file:
       - ../.env
@@ -55,7 +80,6 @@ services:
       - "8001:8001"
       - "9090:9090"
     volumes:
-      - ../backend:/app
       - ../local_storage:/app/local_storage
     # Enable host.docker.internal on Linux (needed for webhook e2e tests)
     extra_hosts:
@@ -65,6 +89,8 @@ services:
     # These variables override any from .env file
     # Required for container networking (services refer to container names, not localhost)
     environment:
+      # `prepare` has done it before this starts
+      - RUN_ALEMBIC_MIGRATIONS=false
       # Override any localhost references for container networking
       - POSTGRES_HOST=postgres
       - REDIS_HOST=redis
@@ -86,6 +112,8 @@ services:
       # Docling OCR (only active when DOCLING_BASE_URL is set in .env)
       - DOCLING_BASE_URL=${DOCLING_BASE_URL:+http://docling:5001}
     depends_on:
+      prepare:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -93,9 +121,10 @@ services:
       svix:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8001/health/ready" ]
+      # Python, for the image has no curl
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=9)" ]
       interval: 10s
-      timeout: 30s
+      timeout: 10s
       retries: 10
       start_period: 60s
     restart: unless-stopped
@@ -229,12 +258,14 @@ services:
 
   temporal-worker:
     container_name: airweave-temporal-worker
-    # Use pre-built image of latest release, or override with BACKEND_IMAGE env var for testing
-    image: ${BACKEND_IMAGE:-ghcr.io/airweave-ai/airweave-backend:latest}
+    # Never a default: without --env-file it was the upstream company's image, on our data.
+    image: ${BACKEND_IMAGE:?the image of this commit, see docs/06-deployment.md}
     # Import all variables from .env file (same as backend)
     env_file:
       - ../.env
     environment:
+      # `prepare` has done it before this starts
+      - RUN_ALEMBIC_MIGRATIONS=false
       # Override any localhost references for container networking
       - POSTGRES_HOST=postgres
       - REDIS_HOST=redis
@@ -249,6 +280,8 @@ services:
       - TEMPORAL_PORT=7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=airweave-sync-queue
+      # Shorter than stop_grace_period: what is not done by then Temporal tries again, on the new worker
+      - TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT=100
       # Svix configuration
       - SVIX_URL=http://svix:8071
       - SVIX_JWT_SECRET=${SVIX_JWT_SECRET}
@@ -256,7 +289,6 @@ services:
       # Docling OCR (only active when DOCLING_BASE_URL is set in .env)
       - DOCLING_BASE_URL=${DOCLING_BASE_URL:+http://docling:5001}
     volumes:
-      - ../backend:/app
       # Must match the backend service's mount below. Native Upload writes
       # files here via POST /uploads/{connection_id} on the backend
       # container; without this mount the worker's GooclaimUploadSource
@@ -284,8 +316,18 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
       - "gooclaim-auth-host:${GOOCLAIM_AUTH_HOST:-host-gateway}"
-    entrypoint: [ "python", "-m", "airweave.domains.temporal.worker" ]
+    command: [ "python", "-m", "airweave.domains.temporal.worker" ]
+    stop_grace_period: 120s
+    healthcheck:
+      # A worker that hangs, or was never started, says nothing by itself: no sync runs, and nobody is told.
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/health', timeout=4)" ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     depends_on:
+      prepare:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       temporal:
@@ -317,24 +359,6 @@ services:
     # Gooclaim: unless-stopped, not on-failure — a clean box shutdown exits 0,
     # so on-failure left Vespa (every policy answer) down after each EC2 stop/start.
     restart: unless-stopped
-
-  # Vespa init container - deploys the application package automatically
-  # This runs once after vespa is healthy, then exits
-  vespa-init:
-    container_name: airweave-vespa-init
-    image: alpine:3.19
-    env_file:
-      - ../.env
-    volumes:
-      - ../vespa/app:/app:ro
-      - ../vespa/init-vespa.sh:/init-vespa.sh:ro
-    entrypoint: [ "/bin/sh", "/init-vespa.sh" ]
-    environment:
-      - VESPA_CONFIG_SERVER=http://vespa:19071
-    depends_on:
-      vespa:
-        condition: service_healthy
-    restart: "no"
 
   docling:
     container_name: airweave-docling

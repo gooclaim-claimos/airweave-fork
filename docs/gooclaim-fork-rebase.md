@@ -77,12 +77,9 @@ upstream changes the interfaces they use.
    with the same run on `release/dev`; `ruff check` and `ruff format --check`;
    `cd frontend && npm run lint && npm run build`.
 8. **Compose.** Merge upstream compose changes into the repo file, keep the Gooclaim
-   lines, and apply the same change by hand to the live compose file on the instance
-   (never copy the repo file over it).
+   lines; the instance runs this same file.
 
 ## Deploying the result
 
-As any backend change ([06-deployment](06-deployment.md)): copy the committed files,
-recreate `backend` and `temporal-worker` with `--env-file ../.env`, let Alembic run, and
-redeploy `vespa/app` if the schema changed. If upstream changed backend dependencies,
-build a new backend image first. Rebuild the frontend image if `frontend/` changed.
+As any backend change ([06-deployment](06-deployment.md)): a new image, which holds the libraries, the code and the
+search schema. Rebuild the frontend image if `frontend/` changed.

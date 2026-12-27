@@ -39,7 +39,9 @@ gateway key only.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Backend crash-loops after a recreate; image is `ghcr.io/airweave-ai/...` | Compose run without `--env-file ../.env` | Recreate with the env file; check `alembic_version` afterwards |
+| Compose says `required variable BACKEND_IMAGE is missing` | Compose run without `--env-file ../.env` | Give it the env file |
+| `backend` and `temporal-worker` do not start | `prepare` failed | `docker logs airweave-prepare` says at which of its steps |
+| `Permission denied` under `local_storage` | Files of the time when the container was root | `sudo chown -R 1000:1000 local_storage` |
 | Native Upload sync "completes" with only the connection entity, 0 files | Worker does not mount `local_storage` | Keep the `../local_storage` mount on `temporal-worker` |
 | Every sync fails with "OpenAI connection failed" | Worker cannot resolve the gateway host | Keep `extra_hosts: host.docker.internal:host-gateway` on the worker |
 | Requests fail with "missing an 'http://' or 'https://' protocol" | An env var like `OPENAI_BASE_URL=` present but empty in an older build | Current code treats empty as unset; remove the empty line |

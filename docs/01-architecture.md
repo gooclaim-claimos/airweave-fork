@@ -4,13 +4,14 @@
 
 | Container | Image / entry | Role |
 |---|---|---|
-| `backend` | backend image, code bind-mounted from `../backend` | FastAPI API on 8001, metrics on 9090; runs Alembic on start |
-| `temporal-worker` | same image, `python -m airweave.domains.temporal.worker` | Runs syncs: fetch → convert/OCR → chunk → embed → write to Vespa |
+| `prepare` | the one image (`/Dockerfile`), `python -m airweave.gooclaim_prepare` | Once, before the next two start: the database's tables, the search schema (`vespa/app`) |
+| `backend` | the one image | FastAPI API on 8001, metrics on 9090 |
+| `temporal-worker` | the one image, `python -m airweave.domains.temporal.worker` | Runs syncs: fetch → convert/OCR → chunk → embed → write to Vespa |
 | `frontend` | `FRONTEND_IMAGE` (profile `frontend`) | Data Sources UI, built with `VITE_GOOCLAIM_MODE=true` |
 | `postgres` | `postgres:16` | Metadata DB `airweave`, plus `svix` and Temporal databases |
 | `redis` | `redis:7-alpine` | Pub/sub, caches, Svix queue |
 | `temporal`, `temporal-init`, `temporal-ui` | Temporal 1.24 auto-setup | Workflow engine; `temporal-init` registers the `SyncId` search attribute |
-| `vespa`, `vespa-init` | `vespaengine/vespa:8` | Index; `vespa-init` deploys `vespa/app` on start |
+| `vespa` | `vespaengine/vespa:8` | Index |
 | `svix` | `svix/svix-server` | Delivers outbound webhooks (to `gooclaim-audit`) |
 | `connect`, `text2vec-transformers`, `docling` | profiles | Upstream extras, not part of the Gooclaim setup |
 

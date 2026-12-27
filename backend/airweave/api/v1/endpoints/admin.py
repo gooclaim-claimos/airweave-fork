@@ -10,7 +10,6 @@ or a dedicated `crud_admin` module for cross-org operations.
 import asyncio
 from dataclasses import asdict
 from datetime import datetime
-from enum import Enum
 from typing import List, Optional
 from uuid import UUID
 
@@ -32,7 +31,6 @@ from airweave.core import container as container_mod
 from airweave.core.config import settings
 from airweave.core.context import SystemContext
 from airweave.core.exceptions import InvalidStateError, NotFoundException
-from airweave.core.protocols import PubSub
 from airweave.core.protocols.payment import PaymentGatewayProtocol
 from airweave.core.shared_models import AuthMethod
 from airweave.core.shared_models import FeatureFlag as FeatureFlagEnum
@@ -45,7 +43,6 @@ from airweave.domains.billing.repository import (
     OrganizationBillingRepository,
 )
 from airweave.domains.collections.protocols import CollectionRepositoryProtocol
-from airweave.domains.embedders.protocols import DenseEmbedderProtocol, SparseEmbedderProtocol
 from airweave.domains.organizations.logic import generate_org_name
 from airweave.domains.source_connections.protocols import SourceConnectionServiceProtocol
 from airweave.domains.sync_pipeline.config import SyncConfig
@@ -1332,123 +1329,6 @@ class AdminSyncInfo(schemas.Sync):
     source_is_authenticated: Optional[bool] = None
     readable_collection_id: Optional[str] = None
     schedules: List[AdminScheduleInfo] = []
-
-
-class AdminSearchDestination(str, Enum):
-    """Destination options for admin search."""
-
-    VESPA = "vespa"
-
-
-@router.post("/collections/{readable_id}/search", response_model=schemas.SearchResponse)
-async def admin_search_collection(
-    readable_id: str,
-    search_request: schemas.SearchRequest,
-    db: AsyncSession = Depends(deps.get_db),
-    ctx: ApiContext = Depends(deps.get_context),
-    destination: AdminSearchDestination = Query(
-        AdminSearchDestination.VESPA,
-        description="Search destination (default: 'vespa')",
-    ),
-    pubsub: PubSub = Inject(PubSub),
-    dense_embedder: DenseEmbedderProtocol = Inject(DenseEmbedderProtocol),
-    sparse_embedder: SparseEmbedderProtocol = Inject(SparseEmbedderProtocol),
-) -> schemas.SearchResponse:
-    """Admin-only: Search any collection regardless of organization.
-
-    This endpoint allows admins or API keys with `api_key_admin_sync` permission
-    to search collections across organizations for migration and support purposes.
-
-    Args:
-        readable_id: The readable ID of the collection to search
-        search_request: The search request parameters
-        db: Database session
-        ctx: API context
-        destination: Search destination ('vespa')
-        pubsub: PubSub adapter for event streaming
-        dense_embedder: Domain dense embedder for generating neural embeddings
-        sparse_embedder: Domain sparse embedder for generating BM25 embeddings
-
-    Returns:
-        SearchResponse with results
-
-    Raises:
-        HTTPException: If not admin or collection not found
-    """
-    from airweave.search.service import service  # noqa: PLC0415
-
-    _require_admin_permission(ctx, FeatureFlagEnum.API_KEY_ADMIN_SYNC)
-
-    return await service.search_admin(
-        request_id=ctx.request_id,
-        readable_collection_id=readable_id,
-        search_request=search_request,
-        db=db,
-        ctx=ctx,
-        pubsub=pubsub,
-        dense_embedder=dense_embedder,
-        sparse_embedder=sparse_embedder,
-        destination=destination.value,
-    )
-
-
-@router.post("/collections/{readable_id}/search/as-user", response_model=schemas.SearchResponse)
-async def admin_search_collection_as_user(
-    readable_id: str,
-    search_request: schemas.SearchRequest,
-    user_principal: str = Query(
-        ...,
-        description="User principal (username) to search as. "
-        "This user's access permissions will be applied to filter results.",
-    ),
-    db: AsyncSession = Depends(deps.get_db),
-    ctx: ApiContext = Depends(deps.get_context),
-    destination: AdminSearchDestination = Query(
-        AdminSearchDestination.VESPA,
-        description="Search destination (default: 'vespa')",
-    ),
-    pubsub: PubSub = Inject(PubSub),
-    dense_embedder: DenseEmbedderProtocol = Inject(DenseEmbedderProtocol),
-    sparse_embedder: SparseEmbedderProtocol = Inject(SparseEmbedderProtocol),
-) -> schemas.SearchResponse:
-    """Admin-only: Search collection with access control for a specific user.
-
-    Resolves the user's group memberships from the access_control_membership
-    table and filters results accordingly.
-
-    Args:
-        readable_id: The readable ID of the collection to search
-        search_request: The search request parameters
-        user_principal: Username to search as
-        db: Database session
-        ctx: API context
-        destination: Search destination ('vespa')
-        pubsub: PubSub adapter for event streaming
-        dense_embedder: Domain dense embedder for generating neural embeddings
-        sparse_embedder: Domain sparse embedder for generating BM25 embeddings
-
-    Returns:
-        SearchResponse with results filtered by user's access permissions.
-
-    Raises:
-        HTTPException: If not admin or collection not found.
-    """
-    from airweave.search.service import service  # noqa: PLC0415
-
-    _require_admin_permission(ctx, FeatureFlagEnum.API_KEY_ADMIN_SYNC)
-
-    return await service.search_as_user(
-        request_id=ctx.request_id,
-        readable_collection_id=readable_id,
-        search_request=search_request,
-        db=db,
-        ctx=ctx,
-        pubsub=pubsub,
-        user_principal=user_principal,
-        dense_embedder=dense_embedder,
-        sparse_embedder=sparse_embedder,
-        destination=destination.value,
-    )
 
 
 @router.get("/collections/{readable_id}/user-principals")

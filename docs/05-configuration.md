@@ -100,7 +100,8 @@ Billing (`STRIPE_*`), Auth0 (`AUTH0_*`) and email (`RESEND_*`) stay unset.
 `POSTGRES_HOST=postgres`, `REDIS_HOST=redis`, `VESPA_URL=http://vespa`, `VESPA_PORT=8081`,
 `TEMPORAL_HOST=temporal`, `TEMPORAL_PORT=7233`,
 `SVIX_URL=http://svix:8071`, `SVIX_JWT_SECRET=${SVIX_JWT_SECRET}`, `AUTH_ENABLED=false`
-(backend), `TEMPORAL_TASK_QUEUE=airweave-sync-queue` (worker), and
+(backend), `TEMPORAL_TASK_QUEUE=airweave-sync-queue` and `TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT=100` (worker),
+`RUN_ALEMBIC_MIGRATIONS=false` (`prepare` runs them), and
 `ENVIRONMENT=${ENVIRONMENT:-local}`.
 
 Compose itself interpolates `${...}` — `BACKEND_IMAGE`, `FRONTEND_IMAGE`,

@@ -82,7 +82,6 @@ from .organization_billing import (
     SubscriptionInfo,
     UpdatePlanRequest,
 )
-from .search import SearchRequest, SearchResponse
 from .search_query import (
     SearchQueryAnalytics,
     SearchQueryCreate,

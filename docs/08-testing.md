@@ -69,7 +69,8 @@ The documents' text is not in git (it is its publishers'); the questions name ea
 
 | Area | Tests |
 |---|---|
-| Gateway tenant header and labels | `tests/unit/core/test_gateway_tenant.py`, `tests/unit/search/test_openai_provider_names_tenant_*.py`, `airweave/adapters/llm/tests/test_anthropic.py`, `airweave/domains/embedders/dense/tests/test_openai.py`, `airweave/domains/ocr/tests/test_mistral_ocr_gateway.py` |
+| Gateway tenant header and labels | `tests/unit/core/test_gateway_tenant.py`, `airweave/adapters/llm/tests/test_anthropic.py`, `airweave/domains/embedders/dense/tests/test_openai.py`, `airweave/domains/ocr/tests/test_mistral_ocr_gateway.py` |
+| One image on dev and in a cluster; the ways a library is searched | `tests/unit/test_one_image.py`, `tests/unit/test_gooclaim_prepare.py` |
 | Relevance gate | `airweave/adapters/reranker/tests/test_relevance_gate.py`, `airweave/core/container/tests/test_relevance_gate_wiring.py`, `airweave/domains/search/tests/test_browse_only_exclusion.py` |
 | Auth order, provisioning, master key | `airweave/api/tests/test_context_resolver*.py`, `airweave/api/tests/test_context.py`, `tests/integration/api/test_role_gating.py` |
 | Tenant scoping of entities | `tests/unit/api/test_entity_content_scope.py`, `tests/unit/api/test_entity_original.py` |

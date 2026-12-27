@@ -56,14 +56,10 @@ interface SyncJob {
 }
 
 interface SearchResult {
-  id: string;
   entity_id: string;
-  title: string;
-  content: string;
-  similarity_score: number;
-  retrieval_score: number;
-  combined_score: number;
-  source_metadata?: Record<string, any>;
+  name: string;
+  textual_representation: string;
+  relevance_score: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -586,27 +582,13 @@ export default function BrowseTreeDemo() {
     setSearching(true);
 
     try {
-      const body = {
-        query: searchQuery,
-        source_connection_ids: scId ? [scId] : undefined,
-        generate_answer: false,
-        rerank: false,
-      };
-
-      let resp: Response;
-      if (userPrincipal.trim()) {
-        // Search as a specific user (admin endpoint with ACL filtering)
-        const encodedPrincipal = encodeURIComponent(userPrincipal.trim());
-        resp = await apiClient.post(
-          `/admin/collections/${readable_id}/search/as-user?user_principal=${encodedPrincipal}&destination=vespa`,
-          body
-        );
-      } else {
-        resp = await apiClient.post(
-          `/collections/${readable_id}/search`,
-          body
-        );
-      }
+      const user = encodeURIComponent(userPrincipal.trim());
+      const resp = await apiClient.post(
+        user // as this user sees it: an admin's question, with the user's own rights
+          ? `/admin/collections/${readable_id}/search/instant/as-user?user_principal=${user}`
+          : `/collections/${readable_id}/search/instant`,
+        { query: searchQuery }
+      );
 
       if (resp.ok) {
         const data = await resp.json();
@@ -966,7 +948,7 @@ export default function BrowseTreeDemo() {
               </p>
               {searchResults.map((result, i) => (
                 <div
-                  key={result.id || i}
+                  key={i}
                   className={cn(
                     "rounded-md border p-3",
                     isDark ? "border-gray-800" : "border-gray-200"
@@ -974,15 +956,15 @@ export default function BrowseTreeDemo() {
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-sm font-medium text-foreground">
-                      {result.title || "Untitled"}
+                      {result.name || "Untitled"}
                     </span>
                     <Badge variant="secondary" className="text-xs">
-                      score: {(result.combined_score ?? result.similarity_score ?? 0).toFixed(2)}
+                      score: {result.relevance_score.toFixed(2)}
                     </Badge>
                   </div>
-                  {result.content && (
+                  {result.textual_representation && (
                     <p className="text-xs text-muted-foreground line-clamp-2">
-                      {result.content}
+                      {result.textual_representation}
                     </p>
                   )}
                 </div>

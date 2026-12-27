@@ -1,13 +1,14 @@
 """Gooclaim: brings the library's stores to this version, before it starts.
 
-Run once by each deploy to a cluster: ``python -m airweave.gooclaim_prepare``
+Run once by each deploy, on dev and in a cluster: ``python -m airweave.gooclaim_prepare``
 
 1. the database's tables (Alembic), its first user and that user's organization
-2. the key gooclaim-datasources-mcp asks with: the deploy's own secret, good for a year from today
+2. the key gooclaim-datasources-mcp asks with: the deploy's own secret, good for a year from today.
+   Without GOOCLAIM_MASTER_KEY the keys stay as they are: dev's has its home with that service
+   (gooclaim-infra, docs/runbooks/deploy.md)
 3. the search store's application (vespa/app), with the size of our embeddings in it
 
-Run again, it changes only what is not yet so. It prints no key. On dev the first is done by the
-API's start, the second was done by hand, the third is `vespa-init` of docker/docker-compose.yml.
+Run again, it changes only what is not yet so. It prints no key.
 """
 
 import asyncio
@@ -83,9 +84,9 @@ async def database() -> None:
     """The first user, and the key."""
     async with AsyncSessionLocal() as db:
         await init_db(db)
-        print(
-            "the datasources tool's key:", await master_key(db, os.environ["GOOCLAIM_MASTER_KEY"])
-        )
+        key = os.getenv("GOOCLAIM_MASTER_KEY")
+        said = await master_key(db, key) if key else "not given to me, left as it is"
+        print("the datasources tool's key:", said)
 
 
 def application(folder: Path, dimensions: int, version: str) -> bytes:

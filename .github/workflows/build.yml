@@ -15,8 +15,8 @@ jobs:
       matrix:
         component:
           - name: backend
-            context: ./backend
-            file: ./backend/Dockerfile
+            context: .
+            file: ./Dockerfile
           - name: frontend
             context: ./frontend
             file: ./frontend/Dockerfile

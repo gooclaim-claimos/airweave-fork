@@ -2,16 +2,21 @@
 
 ## Where it runs
 
-Dev only: one AWS EC2 instance runs the Data Sources stack with `docker compose`
-(`docker/docker-compose.yml`), next to the LiteLLM gateway it calls. There is no CI
-deploy; changes are deployed by hand from the `release/dev` branch.
+| Environment | How |
+|---|---|
+| dev | one AWS EC2 instance (box 2), `docker compose` (`docker/docker-compose.yml`), next to the LiteLLM gateway it calls |
+| test | Azure's cluster; described and deployed by gooclaim-infra (`platform/k8s/services/sources.yaml`, `docs/runbooks/deploy-test.md`) |
 
-The Helm charts in `helm/datasources-*` (and their ExternalSecret / ingress templates)
-describe an earlier Kubernetes setup. Nothing runs on them today.
+**One image everywhere** (`/Dockerfile`, since 2026-12-27): the API, the worker and `airweave.gooclaim_prepare`, which brings the
+database's tables and the search store's application (`vespa/app`, inside the image) to this version before the others start. It runs
+as user 1000 and fetches nothing when it runs: the splitter's model, the word lists and BM25's are in it. Nothing is mounted over its code.
+Before that, dev ran an older image with a folder of code over it, and each new container downloaded the models.
+
+The Helm charts in `helm/datasources-*` describe an earlier Kubernetes setup. Nothing runs on them.
 
 The compose file is the same on the instance and here. What differs between the two is in the
 instance's `.env` (`TEMPORAL_NAMESPACE`, the images, the keys). Never edit the live compose file:
-change it here and copy it with the code. Before a new one is used, compare what it means for that
+change it here and copy it with a deploy. Before a new one is used, compare what it means for that
 `.env`, and look at every line that changed (the output holds keys: keep it off the screen and off disk):
 
 ```bash
@@ -28,14 +33,10 @@ cd docker
 docker compose --env-file ../.env -f docker-compose.yml <command>
 ```
 
-Why: compose interpolates `${BACKEND_IMAGE:-ghcr.io/airweave-ai/airweave-backend:latest}`,
-`${SVIX_JWT_SECRET}` and the other `${...}` values from the env file it is given, or from
-`docker/.env` if there is one. `env_file: ../.env` only feeds the containers. Without
-`--env-file ../.env`:
-
-- `backend` and `temporal-worker` start on the **upstream** image;
-- `SVIX_JWT_SECRET` in the `environment:` block becomes empty and overrides the value from
-  `env_file`; `Settings` rejects it and the backend crash-loops.
+Why: compose interpolates `${BACKEND_IMAGE}`, `${SVIX_JWT_SECRET}` and the other `${...}` values from the env
+file it is given, or from `docker/.env` if there is one. `env_file: ../.env` only feeds the containers. Without
+`--env-file ../.env` compose refuses: `BACKEND_IMAGE` has no default. (Until 2026-12-27 it was the upstream
+company's image, with an empty Svix secret.)
 
 Check before recreating:
 
@@ -45,28 +46,29 @@ docker compose --env-file ../.env -f docker-compose.yml config | grep -E 'image:
 
 ## Deploying a backend change
 
-`backend` and `temporal-worker` bind-mount `../backend:/app`, so the image only provides
-dependencies; the code is whatever is on disk.
+A new image, and its name in `.env`. The search schema goes with it.
 
-1. Commit and push to `release/dev`.
-2. Move the current `backend` directory and a copy of `.env` and the compose file into
-   `~/airweave-before-<time>/` on the instance: that is the way back.
-3. Put the whole `backend` directory of the commit in its place — `git archive <sha> backend
-   docker/docker-compose.yml`, never a working tree (it would carry ignored files), never on
-   top of the old one (what was deleted would stay). Write the commit into `DEPLOYED_COMMIT`.
-4. Recreate both services:
+1. Merge to `release/dev`.
+2. Build on the instance from a `git archive` of the commit, never a working tree. The build script is gooclaim-infra's; it refuses
+   code that calls an AI company directly, and an image that does not hold the code it was built from:
+
+   ```bash
+   ~/build_svc.sh src-airweave-fork-<sha> airweave-fork:dev-<sha>-amd64
+   ```
+
+3. Look that no sync is running. Keep a copy of `.env` and the compose file; put the commit's `docker/` in place if it changed.
+4. Write `BACKEND_IMAGE=airweave-fork:dev-<sha>-amd64` into `.env` and start:
 
    ```bash
    cd docker
-   docker compose --env-file ../.env -f docker-compose.yml \
-     up -d --no-deps --force-recreate backend temporal-worker
+   docker compose --env-file ../.env -f docker-compose.yml up -d prepare backend temporal-worker
    ```
 
-5. The backend runs Alembic on start. Check `/health/ready` and the `alembic_version`
-   table (head today: `0004`).
+   `prepare` runs first. When it fails nothing after it is started: `docker logs airweave-prepare`.
+5. Look: `docker ps` says `healthy` for both, `/health/ready` is 200, one search answers.
+6. Keep this image and the one before, no more.
 
-A change to `backend/pyproject.toml` / `poetry.lock` needs a new backend image, not just
-a file copy; set it in `BACKEND_IMAGE` in `.env`.
+The first time on an instance that ran the old way: `sudo chown -R 1000:1000 local_storage`, for the image is not root.
 
 ## Deploying a frontend change
 
@@ -82,9 +84,8 @@ The frontend is a built image (`frontend/Dockerfile`, which runs `vite build`, s
 
 ## Deploying a Vespa schema change
 
-`vespa-init` deploys `vespa/app` when it runs. Adding fields deploys without reindexing;
-renaming or retyping fields needs a reindex (a re-sync of every collection). Run
-`vespa-init` again after copying the new `vespa/app`.
+`prepare` puts `vespa/app` in place at each deploy, before the backend that writes its new fields starts. Adding fields
+deploys without reindexing; renaming or retyping fields needs a reindex (a re-sync of every collection).
 
 🔴 The schema goes BEFORE the backend that writes its new fields: Vespa refuses a document with a field it does not know, and every
 sync fails. Going back, the backend first. `search_text` and `document_opening` (T560) are empty until a library is read again
@@ -94,7 +95,8 @@ the documents read again come before the others.
 
 ## Rollback
 
-- Backend: restore the backed-up directory and recreate `backend temporal-worker`.
+- Backend: the name of the image before, in `.env`, and the same command. `prepare` then puts THAT version's search schema back
+  too. 🔴 Vespa refuses a document with a field its schema does not have: no sync may run while it goes back.
   A migration that already ran stays applied. All four Gooclaim revisions have a
   downgrade; `0004`'s moves buckets back to the shared folder, which re-opens the
   cross-tenant problem it fixed — do not downgrade past it.

@@ -130,3 +130,14 @@ def test_the_image_holds_every_model_the_code_asks_for():
 def test_all_waits_fit_the_time_the_job_has():
     """A request that hangs counts too: the last try may begin just before the end."""
     assert 3 * (p.WAIT + p.PAUSE) + p.UPLOAD < 900 - 120  # two minutes for the image and the tables
+
+
+async def test_without_a_key_the_keys_are_left_as_they_are(monkeypatch, capsys):
+    monkeypatch.delenv("GOOCLAIM_MASTER_KEY", raising=False)
+    monkeypatch.setattr(p, "init_db", AsyncMock())
+    monkeypatch.setattr(p, "AsyncSessionLocal", MagicMock())
+    asked = AsyncMock()
+    monkeypatch.setattr(p, "master_key", asked)
+    await p.database()
+    asked.assert_not_awaited()
+    assert "left as it is" in capsys.readouterr().out
