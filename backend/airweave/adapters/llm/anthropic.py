@@ -117,15 +117,15 @@ class AnthropicLLM(BaseLLM):
         # (the SDK's own transform_schema moves it into the description).
         return self._normalize_strict_schema(schema_json, keep_min_items=True)
 
-    def _thinking_kwargs(self, thinking: bool) -> dict[str, Any]:
+    def _thinking_kwargs(self, thinking: bool, otherwise: str) -> dict[str, Any]:
         """The thinking parameters of a call; `output_config` holds the effort.
 
-        🔴 Never "disabled": from Claude 5.5 on it is a 400, and the gateway drops it, so the
-        model thought at its highest default effort. "No thinking" is asked for as Anthropic
-        says: the field left out, and a low effort.
+        🔴 Never "disabled": most Claude models from 5.5 on answer 400 to it, and the gateway
+        drops it, so the model thought at its default effort (high). Less thinking is asked
+        for as Anthropic says: the field left out, and `otherwise` as the effort.
         """
         if not thinking:
-            return {"output_config": {"effort": "low"}} if self._effort else {}
+            return {"output_config": {"effort": otherwise}} if self._effort else {}
         kwargs: dict[str, Any] = {"thinking": {"type": "adaptive"}}
         if self._effort:
             kwargs["output_config"] = {"effort": self._effort}
@@ -139,7 +139,7 @@ class AnthropicLLM(BaseLLM):
         system_prompt: str,
         thinking: bool = False,
     ) -> T:
-        kwargs = self._thinking_kwargs(thinking)
+        kwargs = self._thinking_kwargs(thinking, otherwise="low")
         kwargs["output_config"] = {
             **kwargs.get("output_config", {}),
             "format": {"type": "json_schema", "schema": schema_json},
@@ -210,7 +210,8 @@ class AnthropicLLM(BaseLLM):
             "tools": anthropic_tools,
         }
 
-        kwargs.update(self._thinking_kwargs(thinking))
+        # Several steps with tools: at "low" a model stops after fewer searches.
+        kwargs.update(self._thinking_kwargs(thinking, otherwise="medium"))
 
         api_start = time.monotonic()
         response = await self._client.messages.create(**kwargs)

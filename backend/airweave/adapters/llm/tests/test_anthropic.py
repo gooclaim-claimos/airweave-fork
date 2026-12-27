@@ -285,8 +285,8 @@ async def test_chat_returns_tool_calls(anthropic_llm: AnthropicLLM) -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_without_thinking_says_low_effort_never_disabled(anthropic_llm: AnthropicLLM) -> None:
-    """Claude 5.5 and later answer 400 to thinking: {type: disabled}."""
+async def test_chat_without_thinking_says_medium_effort_never_disabled(anthropic_llm: AnthropicLLM) -> None:
+    """Most Claude models from 5.5 on answer 400 to thinking: {type: disabled}."""
     mock_create = AsyncMock(return_value=_mock_response([_make_block("text", text="hi")]))
     anthropic_llm._client.messages.create = mock_create
 
@@ -299,7 +299,7 @@ async def test_chat_without_thinking_says_low_effort_never_disabled(anthropic_ll
 
     call_kwargs = mock_create.call_args.kwargs
     assert "thinking" not in call_kwargs
-    assert call_kwargs["output_config"] == {"effort": "low"}
+    assert call_kwargs["output_config"] == {"effort": "medium"}
 
 
 @pytest.mark.asyncio
