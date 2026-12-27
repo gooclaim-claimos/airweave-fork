@@ -86,7 +86,7 @@ async def test_a_file_whose_turn_does_not_come_is_left_unread(
 
 async def test_a_crash_ends_the_other_process_only() -> None:
     with pytest.raises(aside.NotOpened, match="BrokenWorkerProcess"):
-        await aside.run(20, os.abort)
+        await aside.run(20, os._exit, 1)  # os.abort: macOS shows a crash report
     assert await aside.run(20, len, "next") == 4
 
 
