@@ -2,6 +2,7 @@
 
 import datetime as dt
 import io
+import re
 import struct
 import zipfile
 from pathlib import Path
@@ -11,11 +12,13 @@ from docx import Document
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from openpyxl import Workbook
+from openpyxl.styles import Font
 
 from airweave.domains.converters.grid import Merged, to_markdown
 from airweave.domains.converters.readable import PASSWORD, why_not
 from airweave.domains.converters.registry import ConverterRegistry
 from airweave.domains.converters.spreadsheet import NOT_WORKED_OUT, decoded, read_csv, shown
+from airweave.domains.converters.text_extractors import doc
 from airweave.domains.converters.text_extractors.doc import extract_doc_text
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError
 from airweave.domains.sync_pipeline.file_types import SUPPORTED_FILE_EXTENSIONS
@@ -75,6 +78,7 @@ OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
         (b"{\\rtf1 Hello}", ".doc", "no real .doc file"),
         (OLE + b"\0" * 40, ".doc", "damaged"),
         (OLE + b"\0" * 40, ".xls", "damaged"),
+        (b"\x09\x08\x10\0", ".xls", None),
         ((FILES / "made-by-textutil.doc").read_bytes(), ".doc", None),
         (b"a,b\n1,2", ".csv", None),
         ("a,b\n1,2".encode("utf-16"), ".csv", None),
@@ -99,14 +103,14 @@ def test_a_title_a_note_two_tables_and_a_cell_merged_down() -> None:
         ["1", "Cardiology", "300"],
         ["2", "", "1500"],
         ["3", "ICU", "a|b\nc"],
-        ["Taxes extra", "", ""],
+        ["* Taxes extra", "", ""],
         ["", "", ""],
         ["City", "PIN", ""],
         ["Pune", "411001", ""],
     ]
-    assert to_markdown(rows, [Merged(2, 3, 1)]) == (
+    assert to_markdown(rows, [Merged(2, 3, 1, 1)]) == (
         "Tariff 2025\n\n| S.No | Department | Rate |\n| --- | --- | --- |\n| 1 | Cardiology | 300 |\n"
-        "| 2 | Cardiology | 1500 |\n| 3 | ICU | a\\|b c |\n\nTaxes extra\n\n"
+        "| 2 | Cardiology | 1500 |\n| 3 | ICU | a\\|b c |\n\n* Taxes extra\n\n"
         "| City | PIN |\n| --- | --- |\n| Pune | 411001 |"
     )
     assert to_markdown([["only"], ["lines"]]) == "only\n\nlines"
@@ -117,9 +121,44 @@ def test_names_in_two_lines_are_as_the_splitter_knows_them() -> None:
     """ "S.No" is merged down beside "Rate" over "NABH": in the names it stands once."""
     rows = [["S.No", "Item", "Rate", ""], ["", "", "Non-NABH", "NABH"]]
     rows += [[str(n), f"Service {n}", "300", "345"] for n in range(1, 200)]
-    text = to_markdown(rows, [Merged(0, 1, 0), Merged(0, 1, 1)])
+    text = to_markdown(rows, [Merged(0, 1, 0, 0), Merged(0, 1, 1, 1), Merged(0, 0, 2, 3)])
     pieces = tables.cut(text)
     assert len(pieces) > 2 and all("| Non-NABH | NABH |" in piece.text for piece in pieces)
+
+
+def test_what_is_merged_across_is_said_of_each_plan() -> None:
+    """🔴 "Not covered" over two plans was said of the first alone (review)."""
+    rows = [["Cover", "Plans", "", ""], ["", "Silver", "Gold", "Platinum"], ["GENERAL", "", "", ""]]
+    rows += [["Ambulance", "Rs 2,000 each time", "", ""], ["Dental", "", "Not covered", ""]]
+    merged = [Merged(0, 1, 0, 0), Merged(0, 0, 1, 3), Merged(2, 2, 0, 3)]
+    text = to_markdown(rows, [*merged, Merged(3, 3, 1, 3), Merged(4, 4, 2, 3)])
+    assert text.split("\n") == [
+        "| Cover | Plans |  |  |", "| --- | --- | --- | --- |", "|  | Silver | Gold | Platinum |",
+        "| GENERAL |  |  |  |",
+        "| Ambulance | Rs 2,000 each time | Rs 2,000 each time | Rs 2,000 each time |",
+        "| Dental |  | Not covered | Not covered |",
+    ]  # fmt: skip
+
+
+def test_what_is_said_of_a_table_is_not_its_names() -> None:
+    rows = [["Hospital: City Care", "", "From: 1 Apr 2025", ""], ["No", "Service", "General", "ICU"]]
+    rows += [["1", "Bed", "2000", "8000"]]
+    assert to_markdown(rows).startswith(
+        "Hospital: City Care · From: 1 Apr 2025\n\n| No | Service | General | ICU |"
+    )
+    of_plans = [["Age", "Plan 2025", ""], ["", "Silver", "Gold"], ["18", "100", "200"]]
+    assert to_markdown(of_plans).startswith("| Age | Plan 2025 |  |")
+
+
+def test_rows_after_a_blank_one_are_under_the_names_above() -> None:
+    """🔴 "Oxygen | 50 | 70": the empty column went, and 70 was no longer the ICU's (review)."""
+    rows = [["Item", "General", "Private", "ICU"], ["Bed", "1", "2", "3"], ["", "", "", ""]]
+    rows += [["Oxygen", "50", "", "70"], ["", "", "", ""], ["City", "PIN", "", ""], ["Pune", "411001", "", ""]]
+    assert to_markdown(rows).split("\n\n") == [
+        "| Item | General | Private | ICU |\n| --- | --- | --- | --- |\n| Bed | 1 | 2 | 3 |",
+        "| Item | General | Private | ICU |\n| --- | --- | --- | --- |\n| Oxygen | 50 |  | 70 |",
+        "| City | PIN |\n| --- | --- |\n| Pune | 411001 |",
+    ]
 
 
 # ── Excel and CSV ────────────────────────────────────────────────────
@@ -137,6 +176,27 @@ def test_names_in_two_lines_are_as_the_splitter_knows_them() -> None:
         (1200.55, "0", "1200.55"),  # what the sheet rounds away is still true
         (10300, '"₹" #,##0', "₹ 10300"),
         (500, "[$Rs.-4009] #,##0.00", "Rs. 500.00"),
+        # 🔴 text in a format was dropped, or taken for a sign (review)
+        (10, '0"%"', "10%"),
+        (10, "0\\%", "10%"),
+        (5, '#,##0" Lakh"', "5 Lakh"),
+        (24, '0" hrs"', "24 hrs"),
+        (2, '0" persons"', "2 persons"),
+        (30, 'General" days"', "30 days"),
+        (12, '"HOSP"000', "HOSP012"),
+        (1, '"Yes";;"No"', "Yes"),
+        (0, '"Yes";;"No"', "No"),
+        (1500, '#,##0"/-"', "1500/-"),
+        (12500000, "[>=10000000]##\\,##\\,##\\,##0;[>=100000]##\\,##\\,##0;##,##0", "12500000"),
+        (1500000, "[>=10000000]##\\,##\\,##\\,##0;[>=100000]##\\,##\\,##0;##,##0", "1500000"),
+        (-1234.5, '_(₹* #,##0.00_);_(₹* (#,##0.00);_(₹* "-"??_);_(@_)', "-₹ 1234.50"),
+        (0, '_(₹* #,##0.00_);_(₹* (#,##0.00);_(₹* "-"??_);_(@_)', "₹ 0"),
+        (5, "0;[Red]0", "5"),
+        (1200000, '0.0,,"M"', "1.2M"),
+        (411001, "000 000", "411 001"),
+        (0.5, "# ?/?", "0.5"),
+        (1234.5678, "0.00E+00", "1234.5678"),
+        (dt.timedelta(hours=26, minutes=5), "[h]:mm", "26:05"),
         (1234567890123, "General", "1234567890123"),
         (1e21, "", "1000000000000000000000"),
         (-5, "0;[Red]0", "-5"),
@@ -197,12 +257,72 @@ async def test_a_formula_gives_its_result_and_not_itself(tmp_path: Path) -> None
     assert "| ECG | 345 |" in await _read(path)
 
 
+async def test_an_empty_result_is_empty_when_others_are_worked_out(tmp_path: Path) -> None:
+    """`=IF(D2="","",D2)` shows nothing: it was "(formula not calculated)" all over (review)."""
+    book = Workbook()
+    for row in (["Item", "Rate"], ["ECG", "=300*1.15"], ["TMT", '=IF(D3="","",D3)']):
+        book.active.append(row)
+    path = tmp_path / "f.xlsx"
+    book.save(path)
+    with zipfile.ZipFile(path) as file:
+        parts = {name: file.read(name) for name in file.namelist()}
+    name = "xl/worksheets/sheet1.xml"
+    parts[name] = re.sub(rb"(300\*1\.15</f>)<v ?/?>(?:</v>)?", rb"\1<v>345</v>", parts[name])
+    with zipfile.ZipFile(path, "w") as file:
+        for one, body in parts.items():
+            file.writestr(one, body)
+    assert (await _read(path)).endswith("| ECG | 345 |\n| TMT |  |")
+
+
+async def test_a_tick_is_a_tick(tmp_path: Path) -> None:
+    """🔴 In Wingdings "ü" is a tick: covered and not covered read the same (review)."""
+    book = Workbook()
+    for row in (["Cover", "Gold", "Silver"], ["Dental", "ü", "û"]):
+        book.active.append(row)
+    for cell in ("B2", "C2"):
+        book.active[cell].font = Font(name="Wingdings")
+    path = tmp_path / "t.xlsx"
+    book.save(path)
+    assert "| Dental | ✓ | ✗ |" in await _read(path)
+    document = Document()
+    table = document.add_table(2, 3)
+    for n, text in enumerate(("Cover for the family, as chosen", "Gold", "Silver")):
+        table.cell(0, n).text = text
+    table.cell(1, 0).text = "Dental treatment after an accident"
+    table.cell(1, 1).paragraphs[0].add_run("ü").font.name = "Wingdings"
+    table.cell(1, 2).paragraphs[0]._p.append(
+        parse_xml(f'<w:r {nsdecls("w")}><w:sym w:font="Wingdings" w:char="F0FB"/></w:r>')
+    )
+    assert "| Dental treatment after an accident | ✓ | ✗ |" in await _read(_save(document, tmp_path))
+
+
+async def test_one_stray_cell_does_not_fill_the_memory(tmp_path: Path) -> None:
+    book = Workbook()
+    for number in range(2_000):
+        book.active.append([number, "x"])
+    book.active["XFD9000"] = "stray"
+    path = tmp_path / "s.xlsx"
+    book.save(path)
+    assert len(await _read(path)) < 60_000
+
+
+async def test_the_text_of_a_merged_cell_that_begins_in_a_hidden_column(tmp_path: Path) -> None:
+    book = Workbook()
+    for row in ([None, "Item", "Rate"], ["General ward rates"], [None, "Bed", 5]):
+        book.active.append(row)
+    book.active.merge_cells("A2:C2")
+    book.active.column_dimensions["A"].hidden = True
+    path = tmp_path / "h.xlsx"
+    book.save(path)
+    assert await _read(path) == "| Item | Rate |\n| --- | --- |\n| General ward rates |  |\n| Bed | 5 |"
+
+
 async def test_a_workbook_that_unpacks_to_too_much_is_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "b.xlsx"
     Workbook().save(path)
-    monkeypatch.setattr("airweave.domains.converters.spreadsheet.UNPACKED", 100)
+    monkeypatch.setattr("airweave.domains.converters.readable.UNPACKED", 100)
     assert await _read(path) == ""
 
 
@@ -282,6 +402,11 @@ async def test_a_csv_with_a_title_and_a_cell_of_two_lines(tmp_path: Path) -> Non
     assert await _read(path) == (
         "Network\n\n| No | Hospital | City |\n| --- | --- | --- |\n| 1 | City Hospital | Pune |"
     )
+
+
+def test_one_damaged_letter_does_not_change_the_others() -> None:
+    raw = ("नाम,शहर\n" * 20).encode()
+    assert decoded(raw + b"\xff").startswith("नाम,शहर\nनाम")
 
 
 def test_the_letters_of_excel_on_windows() -> None:
@@ -376,6 +501,103 @@ async def test_a_clause_has_the_number_that_word_shows(tmp_path: Path) -> None:
     ]  # fmt: skip
 
 
+def _level(document, level: int, more: str) -> None:  # noqa: ANN001
+    rule = document.part.numbering_part.element.find(qn("w:abstractNum"))
+    rule.findall(qn("w:lvl"))[level].append(parse_xml(f"<w:{more} {nsdecls('w')}/>"))
+
+
+async def test_a_clause_has_the_number_that_was_set(tmp_path: Path) -> None:
+    """🔴 Invented numbers: "1." for a list set to begin at 7, "II.1" for 2.1 (review)."""
+    document = Document()
+    _numbered(document, [("upperRoman", "%1."), ("decimal", "%1.%2")])
+    _level(document, 1, "isLgl")
+    _level(document, 1, 'lvlRestart w:val="0"')
+    document.part.numbering_part.element.append(
+        parse_xml(
+            f'<w:num {nsdecls("w")} w:numId="78"><w:abstractNumId w:val="77"/><w:lvlOverride w:ilvl="0">'
+            '<w:startOverride w:val="7"/></w:lvlOverride></w:num>'
+        )
+    )
+    for text, level in (("Cover", 0), ("Bed", 1), ("Terms", 0), ("Notice", 1)):
+        _point(document, text, level)
+    gone = _point(document, "", 1)
+    gone._p.get_or_add_pPr().append(parse_xml(f'<w:rPr {nsdecls("w")}><w:del w:id="1"/></w:rPr>'))
+    frame = document.add_table(1, 1).cell(0, 0)
+    inner = _point(document, "In a frame", 1)._p
+    frame._tc.append(inner)
+    _point(document, "After it", 1)
+    _point(document, "Set to seven, and it is a text of its own", 0, number=78)
+    said = (await _read(_save(document, tmp_path))).split("\n\n")
+    assert said == [
+        "I. Cover", "1.1 Bed", "II. Terms", "2.2 Notice", "2.3 In a frame", "2.4 After it",
+        "VII. Set to seven, and it is a text of its own",
+    ]  # fmt: skip
+
+
+async def test_frames_in_frames_end(tmp_path: Path) -> None:
+    """🔴 Each was read twice: thirty of them, one in the other, would not have ended (review)."""
+    document = Document()
+    cell = document.add_table(1, 1).cell(0, 0)
+    for _ in range(40):
+        cell = cell.add_table(1, 1).cell(0, 0)
+    cell.text = "The innermost of forty frames says this one thing."
+    assert await _read(_save(document, tmp_path)) == "The innermost of forty frames says this one thing."
+
+
+async def test_a_heading_of_another_program_has_no_level(tmp_path: Path) -> None:
+    document = Document()
+    level = document.styles["Heading 2"].element.find(f"{qn('w:pPr')}/{qn('w:outlineLvl')}")
+    level.getparent().remove(level)
+    document.add_heading("Exclusions", 2)
+    document.add_paragraph("War is not paid, and nor is any nuclear risk whatever.")
+    hidden = document.add_paragraph("Not seen by anyone").runs[0]
+    hidden.font.hidden = True
+    assert (await _read(_save(document, tmp_path))).split("\n\n") == [
+        "## Exclusions",
+        "War is not paid, and nor is any nuclear risk whatever.",
+    ]
+
+
+async def test_an_old_word_table_with_merged_cells() -> None:
+    """As the program that wrote it says; what is merged by edges is below."""
+    text = await extract_doc_text(str(FILES / "merged-by-textutil.doc"))
+    assert (text or "").split("\n\n") == [
+        "Tariff of the hospital for the year 2025, by the kind of room",
+        "| Item | General | Private | ICU |\n| --- | --- | --- | --- |\n"
+        # textutil gives the row four equal cells and says that the last is one with the third
+        "| Bed | 500 for both | 3000 | 3000 |\n| Nursing | 100 | 200 | 300 |\n"
+        "| Nursing | 110 |  | 310 |",
+        "**12.** Treatment for alcoholism is not paid.",
+        "Paid up to 3 lakh 5 lakh.",
+    ]
+
+
+def test_the_cells_of_an_old_word_table_stand_by_their_edges() -> None:
+    """🔴 The ICU's rate stood under Private: a wide cell was counted as one (review)."""
+    whole, wide = (0, 2000, 4000, 6000, 8000), (10, 2000, 6015, 8000)
+    begins, goes_on = 3 << 5, 1 << 5
+    rows = [
+        (["Item", "General", "Private", "ICU"], doc._Cells(whole, (0, 0, 0, 0))),
+        (["Bed", "500 for both", "3000"], doc._Cells(wide, (0, 0, 0))),
+        (["Nursing", "100", "", "300"], doc._Cells(whole, (begins, 0, 0, 0))),
+        (["", "110", "", "310"], doc._Cells(whole, (goes_on, 0, 0, 0))),
+    ]
+    assert doc._table(rows).split("\n")[2:] == [
+        "| Bed | 500 for both | 500 for both | 3000 |",
+        "| Nursing | 100 |  | 300 |",
+        "| Nursing | 110 |  | 310 |",
+    ]
+
+
+def test_hidden_and_deleted_letters_of_an_old_word_file_are_not_read() -> None:
+    text = "Up to 3 lakh 5 lakh.\r"
+    looks = [(0, (True, False)), (6, (False, False)), (13, (True, True))]
+    read, bold = doc._looked_at(text, range(len(text)), looks)
+    assert doc._plain(read) == "Up to 5 lakh." and bold == bytes(13) + b"\1" * 8
+    rule = struct.pack("<HB", doc._DELETED, 1) + struct.pack("<HB", doc._BOLD, 1)
+    assert doc._letters(b"\0" + bytes([len(rule)]) + rule + bytes(9), 1, 20) == (False, True)
+
+
 async def test_what_python_docx_leaves_out_is_read(tmp_path: Path) -> None:
     document = Document()
     first = document.add_paragraph("Paid up to ")
@@ -419,10 +641,10 @@ async def test_an_old_word_file_is_read_as_word_reads_it() -> None:
     """🔴 A real one gave nothing: the reader looked for the text where it is not."""
     text = await extract_doc_text(str(FILES / "made-by-textutil.doc"))
     assert (text or "").split("\n\n") == [
-        "Good Health Insurance Limited", "Benefits",
+        "**Good Health Insurance Limited**", "**Benefits**",
         "Room rent is paid as in this table – up to ₹5,000:",
         "| Room | Limit | Note |\n| --- | --- | --- |\n| General |  | per day |\n| Single | 5,000 |  |",
-        "Exclusions", "War and nuclear risks are not paid.", "प्रतीक्षा अवधि तीस दिन है।",
+        "**Exclusions**", "War and nuclear risks are not paid.", "प्रतीक्षा अवधि तीस दिन है।",
         "LAST WORDS of the policy.",
     ]  # fmt: skip
 

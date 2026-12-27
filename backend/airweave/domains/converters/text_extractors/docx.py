@@ -21,12 +21,17 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import zipfile
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from typing import Any, Optional
 
 from airweave.core.logging import logger
 from airweave.domains.converters.grid import Merged, to_markdown
+from airweave.domains.converters.readable import unpacks_to_too_much
+from airweave.domains.converters.symbols import in_signs, is_picture_font, sign
 from airweave.domains.sync_pipeline.exceptions import SyncFailureError
 from airweave.platform.chunkers.pages import may_be_page_number
 
@@ -40,6 +45,8 @@ _FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallba
 _NOT_TEXT = frozenset(
     {_FALLBACK, *(f"{_W}{name}" for name in ("del", "moveFrom", "instrText", "txbxContent", "pPr"))}
 )
+_MATHS = "{http://schemas.openxmlformats.org/officeDocument/2006/math}t"
+_HEADING_STYLE = re.compile(r"heading ([1-9])$", re.IGNORECASE)
 _BREAKS = {f"{_W}tab": " ", f"{_W}br": "\n", f"{_W}cr": "\n", f"{_W}noBreakHyphen": "-"}
 
 
@@ -55,6 +62,10 @@ def _extract(path: str) -> Optional[str]:
         raise SyncFailureError("python-docx required for DOCX text extraction") from error
     name = os.path.basename(path)
     try:
+        with zipfile.ZipFile(path) as file:
+            if unpacks_to_too_much(file):
+                logger.warning(f"DOCX {name}: it unpacks to too much")
+                return None
         document = Document(path)
     except Exception as error:
         logger.warning(f"Failed to open DOCX {name}: {type(error).__name__}")
@@ -84,6 +95,7 @@ class _Reader:
         )
         self._numbers = _Numbers(document, self)
         self._notes: dict[str, str] = {}
+        self._marks: dict[tuple[str, str | None], str] = {}
 
     def read(self) -> str:
         """All of it."""
@@ -140,13 +152,18 @@ class _Reader:
         # "**12.** Treatment for …", "**4.1 War** is …": how a policy marks its clauses.
         return f"**{said}{bold}**{text[len(bold) :]}"
 
-    def _text(self, element: Any) -> str:
+    def _text(self, element: Iterable[Any]) -> str:
         parts: list[str] = []
         for child in element:
             if child.tag in _NOT_TEXT:
                 continue
-            if child.tag == f"{_W}t":
+            if child.tag == f"{_W}r":
+                parts.append(self._run(child))
+            elif child.tag in (f"{_W}t", _MATHS):
                 parts.append(child.text or "")
+            elif child.tag == f"{_W}sym":
+                code = child.get(f"{_W}char") or "0"
+                parts.append(sign(int(code, 16), child.get(f"{_W}font")))
             elif child.tag in _BREAKS:
                 parts.append(_BREAKS[child.tag])
             elif child.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
@@ -155,8 +172,23 @@ class _Reader:
                 parts.append(self._text(child))
         return "".join(parts)
 
+    def _run(self, run: Any) -> str:
+        """Letters of one look: none of what Word hides, and signs for a picture font's letters."""
+        if _is_on(run.find(f"{_W}rPr/{_W}vanish")):
+            return ""
+        parts = self._text(list(run))
+        fonts = run.find(f"{_W}rPr/{_W}rFonts")
+        font = fonts.get(f"{_W}ascii") if fonts is not None else None
+        return in_signs(parts, font) if is_picture_font(font) and _is_letters(run) else parts
+
     def _note(self, reference: Any) -> str:
         """The mark of a footnote; its text is written at the end, under the same mark."""
+        key = (reference.tag, reference.get(f"{_W}id"))
+        if key not in self._marks:  # asked for twice, it is one
+            self._marks[key] = self._new_note(reference)
+        return self._marks[key]
+
+    def _new_note(self, reference: Any) -> str:
         kind = "footnotes" if reference.tag.endswith("footnoteReference") else "endnotes"
         wanted = reference.get(f"{_W}id")
         for relation in self._document.part.rels.values():
@@ -177,26 +209,31 @@ class _Reader:
 
     def _table(self, table: Any) -> str:
         rows: list[list[str]] = []
-        boxes: list[Any] = []
+        said: list[list[str]] = []  # what each cell holds, read once: reading it counts its clauses
         merged: list[Merged] = []
-        begun: dict[int, int] = {}  # the column, and the row where its merged cell begins
+        begun: dict[int, Merged] = {}  # by its column, a merged cell that may go on
         for row in _within(table, f"{_W}tr"):
+            at = len(rows)
             cells: list[str] = [""] * _value(row, "trPr/gridBefore")
             for cell in _within(row, f"{_W}tc"):
-                column, down = len(cells), cell.find(f"{_W}tcPr/{_W}vMerge")
+                column, wide = len(cells), max(1, _value(cell, "tcPr/gridSpan", 1))
+                down = cell.find(f"{_W}tcPr/{_W}vMerge")
                 goes_on = down is not None and down.get(f"{_W}val") != "restart"
-                if column in begun and not goes_on:
-                    merged.append(Merged(begun.pop(column), len(rows) - 1, column))
-                if down is not None and not goes_on:
-                    begun[column] = len(rows)
-                boxes.append(cell)
-                cells.append("" if goes_on else " ".join(filter(None, self._blocks(cell))))
-                cells += [""] * (_value(cell, "tcPr/gridSpan", 1) - 1)
+                if goes_on and column in begun:
+                    begun[column] = replace(begun[column], bottom=at)
+                else:
+                    if column in begun:
+                        merged.append(begun.pop(column))
+                    begun[column] = Merged(at, at, column, column + wide - 1)
+                texts = [text for text in self._blocks(cell) if text]
+                said.append(texts)
+                cells.append("" if goes_on else " ".join(map(_in_a_cell, texts)))
+                cells += [""] * (wide - 1)
             rows.append(cells)
-        merged += [Merged(top, len(rows) - 1, column) for column, top in begun.items()]
+        merged += begun.values()
         if max(map(len, rows), default=0) <= 1:  # a frame around text
-            return "\n\n".join(text for cell in boxes for text in self._blocks(cell) if text)
-        return to_markdown([[_in_a_cell(cell) for cell in row] for row in rows], merged)
+            return "\n\n".join(text for texts in said for text in texts)
+        return to_markdown(rows, [m for m in merged if m.bottom > m.top or m.right > m.left])
 
     # ── styles ───────────────────────────────────────────────────────
 
@@ -223,8 +260,25 @@ class _Reader:
         if found is not None:
             level = int(found.get(f"{_W}val") or 9)
             return level if level < 9 else None
+        # Other programs leave the level out. The name of the style is English in every Word.
         named = paragraph.find(f"{_W}pPr/{_W}pStyle")
-        return 0 if named is not None and named.get(f"{_W}val") == "Title" else None
+        key = named.get(f"{_W}val") if named is not None else None
+        for _ in range(20):
+            style = self._styles.get(key)
+            if style is None:
+                return None
+            name = _value_of(style.find(f"{_W}name")) or ""
+            if name.lower() == "title":
+                return 0
+            if heading := _HEADING_STYLE.match(name):
+                return int(heading[1]) - 1
+            key = _value_of(style.find(f"{_W}basedOn"))
+        return None
+
+    def rule_of_style(self, key: str | None) -> Any:
+        """The list that a style of lists stands for."""
+        style = self._styles.get(key)
+        return None if style is None else style.find(f"{_W}pPr/{_W}numPr/{_W}numId")
 
     def _bold_at_the_start(self, paragraph: Any) -> str:
         """The bold words that a paragraph begins with; all of them when all is bold."""
@@ -247,33 +301,37 @@ class _Numbers:
 
     def __init__(self, document: Any, reader: _Reader) -> None:
         self._reader = reader
-        self._lists: dict[str, tuple[str, dict[int, Any]]] = {}
+        self._lists: dict[str | None, tuple[str, dict[int, Any], dict[int, int]]] = {}
         self._at: dict[str, dict[int, int]] = defaultdict(dict)
         try:
             rules = document.part.numbering_part.element
         except (KeyError, NotImplementedError):
             return
-        kinds = {
-            kind.get(f"{_W}abstractNumId"): {
-                int(level.get(f"{_W}ilvl")): level for level in kind.iter(f"{_W}lvl")
-            }
-            for kind in rules.iter(f"{_W}abstractNum")
-        }
-        for one in rules.iter(f"{_W}num"):
+        kinds = {kind.get(f"{_W}abstractNumId"): kind for kind in rules.iter(f"{_W}abstractNum")}
+        lists = {one.get(f"{_W}numId"): one for one in rules.iter(f"{_W}num")}
+        for key, one in lists.items():
             kind = _value_of(one.find(f"{_W}abstractNumId"))
-            levels = dict(kinds.get(kind, {}))
-            starts_again = False
+            rule = kinds.get(kind)
+            if rule is not None and (link := _value_of(rule.find(f"{_W}numStyleLink"))):
+                other = lists.get(_value_of(reader.rule_of_style(link)))
+                if other is not None:  # the rule is where the style of lists has it
+                    kind = _value_of(other.find(f"{_W}abstractNumId"))
+                    rule = kinds.get(kind)
+            levels = {} if rule is None else _levels(rule)
+            starts: dict[int, int] = {}
             for change in one.iter(f"{_W}lvlOverride"):
-                level = change.find(f"{_W}lvl")
-                if level is not None:
-                    levels[int(change.get(f"{_W}ilvl"))] = level
-                starts_again = starts_again or change.find(f"{_W}startOverride") is not None
-            key = one.get(f"{_W}numId")
+                number = int(change.get(f"{_W}ilvl") or 0)
+                if (own := change.find(f"{_W}lvl")) is not None:
+                    levels[number] = own
+                if (start := _value_of(change.find(f"{_W}startOverride"))) and start.isdecimal():
+                    starts[number] = int(start)
             # Lists of one kind count on together, unless one says that it starts again.
-            self._lists[key] = (f"own-{key}" if starts_again else f"kind-{kind}", levels)
+            self._lists[key] = (f"own-{key}" if starts else f"kind-{kind}", levels, starts)
 
     def before(self, paragraph: Any) -> str:
         """What Word writes before this paragraph; "-" for a dot."""
+        if paragraph.find(f"{_W}pPr/{_W}rPr/{_W}del") is not None:
+            return ""  # the paragraph was taken out, and is still in the file
         rule = self._reader.said_of(paragraph, "pPr/numPr")
         if rule is None:
             return ""
@@ -282,21 +340,23 @@ class _Numbers:
             key = _value_of(styled.find(f"{_W}numId"))
         if key not in self._lists:  # 0 takes a paragraph out of its style's list
             return ""
-        count, levels = self._lists[key]
+        count, levels, starts = self._lists[key]
         level = int(_value_of(rule.find(f"{_W}ilvl")) or 0)
         if level not in levels:
             return ""
+        first = {one: starts.get(one, _start(rule)) for one, rule in levels.items()}
         at = self._at[count]
-        at[level] = at[level] + 1 if level in at else _start(levels[level])
-        for deeper in [one for one in at if one > level]:
+        at[level] = at[level] + 1 if level in at else first[level]
+        for deeper in [one for one in at if one > level and _starts_after(levels.get(one), level)]:
             del at[deeper]
         if _format(levels[level]) == "bullet":
             return "-"
         text = _value_of(levels[level].find(f"{_W}lvlText")) or ""
+        in_digits = _is_on(levels[level].find(f"{_W}isLgl"))  # "2.1" under the article "II."
         for one in range(level + 1):
             if one in levels and f"%{one + 1}" in text:
-                number = at.get(one, _start(levels[one]))
-                text = text.replace(f"%{one + 1}", _written(number, _format(levels[one])))
+                form = "decimal" if in_digits else _format(levels[one])
+                text = text.replace(f"%{one + 1}", _written(at.get(one, first[one]), form))
         return " ".join(text.split())
 
     def _of_the_style(self, paragraph: Any) -> Any:
@@ -308,6 +368,21 @@ class _Numbers:
             properties.append(copy)
         bare.append(properties)
         return self._reader.said_of(bare, "pPr/numPr")
+
+
+def _levels(rule: Any) -> dict[int, Any]:
+    return {int(level.get(f"{_W}ilvl") or 0): level for level in rule.iter(f"{_W}lvl")}
+
+
+def _starts_after(level: Any, higher: int) -> bool:
+    """Whether a level counts from its start again when a higher one has counted."""
+    after = None if level is None else _value_of(level.find(f"{_W}lvlRestart"))
+    return after is None or not after.isdecimal() or higher < int(after)
+
+
+def _is_letters(run: Any) -> bool:
+    """Whether a run has letters of its own, and not only signs that are known by their code."""
+    return run.find(f"{_W}t") is not None and run.find(f"{_W}sym") is None
 
 
 def _within(parent: Any, tag: str) -> Iterator[Any]:

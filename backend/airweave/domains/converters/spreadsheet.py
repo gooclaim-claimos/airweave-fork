@@ -7,7 +7,8 @@ lost the first zero of a PIN code, and read the sheets that the sender had hidde
   in letters (01/04 is April here and January elsewhere). No digit is rounded away.
 - Hidden sheets and hidden columns are left out: who sends a file does not see that they are in it.
   Hidden rows are read: a filter hides them, and a list saved so is still the whole list.
-- A formula that no program has worked out has no result in the file; its cell says so.
+- A file in which no formula has a result was written by a program that does not work them out: its
+  cells say so. One empty result among others is what `=IF(x="","",x)` shows: nothing.
 """
 
 from __future__ import annotations
@@ -19,24 +20,22 @@ import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from typing import Any
 
 from airweave.core.logging import logger
 from airweave.domains.converters._base import BaseTextConverter
 from airweave.domains.converters.grid import Merged, to_markdown
+from airweave.domains.converters.number_format import written
+from airweave.domains.converters.readable import unpacks_to_too_much
+from airweave.domains.converters.symbols import in_signs, is_picture_font
 from airweave.domains.sync_pipeline.async_helpers import run_in_thread_pool
 from airweave.domains.sync_pipeline.exceptions import EntityProcessingError
 
-#: A workbook is a zip: 50 MB may hold gigabytes. Unpacked, no more than this is opened.
-UNPACKED = 300 * 1024 * 1024
-#: The cells of one file that are written, at most.
-CELLS = 2_000_000
+#: The cells of one file that are written, at most, the empty ones between them too.
+CELLS = 3_000_000
 #: What a cell says when the file does not hold its formula's result.
 NOT_WORKED_OUT = "(formula not calculated)"
 _OWN_NAME = re.compile(r"(?:sheet|worksheet|tabelle|feuil)\s*\d*$", re.IGNORECASE)
-_CURRENCY = re.compile(r"\[\$([^\]-]+)[^\]]*\]|\"?(₹|Rs\.?|INR|\$|€|£|AED|USD)\"?", re.IGNORECASE)
-_DECIMALS = re.compile(r"[0#?]\.([0#?]+)")
 
 
 @dataclass
@@ -92,65 +91,104 @@ def shown(value: Any, number_format: str = "") -> str:
     if isinstance(value, time):
         return f"{value:%H:%M}"
     if isinstance(value, timedelta):
-        return str(value)
+        minutes = round(value.total_seconds() / 60)
+        return f"{minutes // 60}:{minutes % 60:02d}"
     if isinstance(value, (int, float)):
-        return _number(value, number_format.split(";")[0])
+        return written(value, number_format)
     return str(value)
-
-
-def _number(value: float, number_format: str) -> str:
-    if re.fullmatch(r"0{2,}", number_format) and value == int(value) >= 0:  # a PIN code: 041001
-        return f"{int(value):0{len(number_format)}d}"
-    # As Excel does, fifteen digits: 0.1 + 0.2 is 0.3.
-    exact = Decimal(f"{value:.15g}") * (100 if "%" in number_format else 1)
-    text = f"{exact.normalize():f}"
-    if found := _DECIMALS.search(number_format):
-        wanted = found[1].count("0")
-        whole, _, rest = text.partition(".")
-        text = f"{whole}.{rest.ljust(wanted, '0')}" if wanted else text
-    if "%" in number_format:
-        return f"{text}%"
-    unit = _CURRENCY.search(number_format)
-    return f"{(unit[1] or unit[2]).strip()} {text}" if unit else text
 
 
 def read_xlsx(path: str) -> list[Sheet]:
     """The sheets of an ``.xlsx``."""
     from openpyxl import load_workbook  # noqa: PLC0415
 
-    _refuse_what_unpacks_to_too_much(path)
     try:
+        with zipfile.ZipFile(path) as file:
+            if unpacks_to_too_much(file):
+                raise EntityProcessingError("it unpacks to too much")
+            has_formulas, is_worked_out = _formulas(file)
         results = load_workbook(path, data_only=True)
-        formulas = load_workbook(path) if _has_formulas(path) else results
+        formulas = load_workbook(path) if has_formulas else results
+    except EntityProcessingError:
+        raise
     except Exception as error:
         raise EntityProcessingError(f"no workbook ({type(error).__name__})") from error
+    # What stands in each sheet, formulas with it; the blank of a merged cell is not there.
+    asked = {
+        sheet.title: {place: cell for place, cell in sheet._cells.items() if cell.value is not None}
+        for sheet in formulas.worksheets
+    }
+    unknown = NOT_WORKED_OUT
+    if is_worked_out or any(
+        results[title].cell(*place).value is not None
+        for title, cells in asked.items()
+        for place, cell in cells.items()
+        if cell.data_type == "f"
+    ):
+        unknown = ""
     sheets, room = [], CELLS
     for sheet in results.worksheets:
         if sheet.sheet_state != "visible":
             continue
-        asked = formulas[sheet.title]
-        hidden = _hidden_columns(sheet)
-        # `max_row` counts rows that are only coloured, a million of them: these are the filled.
-        cells = {
-            place: cell
-            for place, cell in asked._cells.items()
-            if cell.value is not None and place[1] not in hidden
-        }
-        room -= len(cells)
+        said = ((place, _shown_xlsx(sheet.cell(*place), unknown)) for place in asked[sheet.title])
+        merged = [(m.min_row, m.max_row, m.min_col, m.max_col) for m in sheet.merged_cells.ranges]
+        cells = {place: text for place, text in said if text}
+        one = _seen(sheet.title, cells, merged, _hidden_columns(sheet))
+        room -= sum(map(len, one.rows))
         if room < 0:
             raise EntityProcessingError(f"more than {CELLS} cells")
-        width = max((column for _, column in cells), default=0)
-        places = _places({row for row, _ in cells})
-        rows = [[""] * width for _ in range(max(places.values(), default=-1) + 1)]
-        for (row, column), cell in cells.items():
-            result = sheet.cell(row, column)
-            text = shown(result.value, result.number_format or "")
-            if result.value is None and cell.data_type == "f":
-                text = NOT_WORKED_OUT
-            rows[places[row]][column - 1] = text
-        down = [(one.min_row, one.max_row, one.min_col - 1) for one in sheet.merged_cells.ranges]
-        sheets.append(Sheet(sheet.title, rows, _merged(down, places)))
+        sheets.append(one)
     return sheets
+
+
+def _shown_xlsx(cell: Any, unknown: str) -> str:
+    if cell.value is None:
+        return unknown
+    if isinstance(cell.value, str) and is_picture_font(cell.font.name):
+        return in_signs(cell.value, cell.font.name)
+    return shown(cell.value, cell.number_format or "")
+
+
+def _formulas(file: zipfile.ZipFile) -> tuple[bool, bool]:
+    """Whether there are formulas, and whether a program has written their results as text."""
+    has, worked_out = False, False
+    for name in file.namelist():
+        if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+            sheet = file.read(name)
+            has, worked_out = has or b"<f" in sheet, worked_out or b't="str"' in sheet
+    return has, worked_out
+
+
+def _seen(
+    name: str,
+    cells: dict[tuple[int, int], str],
+    merged: list[tuple[int, int, int, int]],
+    hidden: set[int],
+) -> Sheet:
+    """A sheet without its hidden columns, its empty ones, and all but one of its blank rows.
+
+    A stray cell in the last column of 16,384 made a grid of gigabytes of a file of 50 KB (review).
+    """
+    for top, _, left, right in merged:  # the text of a merged cell is in its first column
+        if left in hidden and (top, left) in cells:
+            if first := next((c for c in range(left, right + 1) if c not in hidden), None):
+                cells[top, first] = cells[top, left]
+    cells = {place: text for place, text in cells.items() if place[1] not in hidden}
+    rows = _places({row for row, _ in cells})
+    columns = {column: n for n, column in enumerate(sorted({column for _, column in cells}))}
+    height = max(rows.values(), default=-1) + 1
+    if height * len(columns) > CELLS:
+        raise EntityProcessingError(f"more than {CELLS} cells")
+    grid = [[""] * len(columns) for _ in range(height)]
+    for (row, column), text in cells.items():
+        grid[rows[row]][columns[column]] = text
+    kept = []
+    for top, bottom, left, right in merged:
+        across = [n for column, n in columns.items() if left <= column <= right]
+        if top in rows and across:
+            down = max(n for row, n in rows.items() if top <= row <= bottom)
+            kept.append(Merged(rows[top], down, across[0], across[-1]))
+    return Sheet(name, grid, kept)
 
 
 def _places(filled: set[int]) -> dict[int, int]:
@@ -162,15 +200,6 @@ def _places(filled: set[int]) -> dict[int, int]:
         places[row] = at
         at, before = at + 1, row
     return places
-
-
-def _merged(ranges: list[tuple[int, int, int]], places: dict[int, int]) -> list[Merged]:
-    """Cells merged down, by where their rows went: (first row, last row, column)."""
-    return [
-        Merged(places[top], max(p for row, p in places.items() if top <= row <= bottom), column)
-        for top, bottom, column in ranges
-        if bottom > top and top in places
-    ]
 
 
 def read_xls(path: str) -> list[Sheet]:
@@ -185,23 +214,20 @@ def read_xls(path: str) -> list[Sheet]:
     for sheet in book.sheets():
         if sheet.visibility:
             continue
-        hidden = {column for column, info in sheet.colinfo_map.items() if info.hidden}
         cells = {
             (row, column): text
             for row in range(sheet.nrows)
             for column in range(sheet.row_len(row))
-            if column not in hidden and (text := _shown_xls(book, sheet.cell(row, column)))
+            if (text := _shown_xls(book, sheet.cell(row, column)))
         }
-        room -= len(cells)
+        # xlrd says the row and the column AFTER the last.
+        merged = [(t, below - 1, left, after - 1) for t, below, left, after in sheet.merged_cells]
+        hidden = {column for column, info in sheet.colinfo_map.items() if info.hidden}
+        one = _seen(sheet.name, cells, merged, hidden)
+        room -= sum(map(len, one.rows))
         if room < 0:
             raise EntityProcessingError(f"more than {CELLS} cells")
-        places = _places({row for row, _ in cells})
-        rows = [[""] * sheet.ncols for _ in range(max(places.values(), default=-1) + 1)]
-        for (row, column), text in cells.items():
-            rows[places[row]][column] = text
-        # xlrd says the row and the column AFTER the last.
-        down = [(top, below - 1, left) for top, below, left, _ in sheet.merged_cells]
-        sheets.append(Sheet(sheet.name, rows, _merged(down, places)))
+        sheets.append(one)
     return sheets
 
 
@@ -221,7 +247,11 @@ def _shown_xls(book: Any, cell: Any) -> str:
             value = value.time() if value.year < 1901 else value
         except (ValueError, OverflowError, xlrd.XLDateError):
             pass
-    form = book.format_map.get(book.xf_list[cell.xf_index].format_key)
+    look = book.xf_list[cell.xf_index]
+    font = book.font_list[look.font_index].name if look.font_index < len(book.font_list) else ""
+    if isinstance(value, str) and is_picture_font(font):
+        return in_signs(value, font)
+    form = book.format_map.get(look.format_key)
     return shown(value, form.format_str if form else "")
 
 
@@ -247,7 +277,11 @@ def decoded(raw: bytes) -> str:
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = raw.decode("cp1252", errors="replace")  # Excel on Windows: "₹" is not in it, "–" is
+        text = raw.decode("utf-8-sig", errors="replace")
+        broken = text.count("\ufffd")
+        # One damaged letter in a list in Hindi, or a file in another writing.
+        if sum(letter > "\x7f" for letter in text) < 10 * broken:
+            text = raw.decode("cp1252", errors="replace")  # Excel on Windows
     if text.count("\0") > len(text) // 100:
         raise EntityProcessingError("it is no text")
     return text
@@ -278,22 +312,3 @@ def _hidden_columns(sheet: Any) -> set[int]:
         if one.hidden and one.min
         for column in range(one.min, min(one.max, 16_384) + 1)
     }
-
-
-def _has_formulas(path: str) -> bool:
-    with zipfile.ZipFile(path) as file:
-        return any(
-            b"<f" in file.read(name)
-            for name in file.namelist()
-            if name.startswith("xl/worksheets/") and name.endswith(".xml")
-        )
-
-
-def _refuse_what_unpacks_to_too_much(path: str) -> None:
-    try:
-        with zipfile.ZipFile(path) as file:
-            unpacked = sum(one.file_size for one in file.infolist())
-    except zipfile.BadZipFile as error:
-        raise EntityProcessingError("no .xlsx file, or one with a password") from error
-    if unpacked > UNPACKED:
-        raise EntityProcessingError("it unpacks to too much")

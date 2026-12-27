@@ -6,7 +6,8 @@ so. Now the text is read as Word reads it, by [MS-DOC] 2.4.1: the piece table sa
 stands and how it is written. From the paragraphs' properties: which are headings, and which are
 cells of a table (`grid.py` writes it where it stands).
 
-Not read: the numbers that Word counts itself ("4.1"), and pictures. A file with no piece table is
+Left out, as in Word: text that is hidden, or taken out while changes were tracked. Not read: the
+numbers that Word counts itself ("4.1"), and pictures. A file with no piece table is
 read as before; none that Word 97 or later wrote is without one.
 
 A 50 MB file-size cap is enforced to keep memory bounded (~1.5x file size).
@@ -17,15 +18,17 @@ from __future__ import annotations
 import asyncio
 import os
 import struct
+from array import array
 from bisect import bisect_right
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Optional, Tuple
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from itertools import pairwise
+from typing import Any, Optional, Tuple
 
 import olefile  # type: ignore[import-untyped]
 
 from airweave.core.logging import logger
-from airweave.domains.converters.grid import to_markdown
+from airweave.domains.converters.grid import Merged, to_markdown
 from airweave.platform.chunkers.pages import may_be_page_number
 
 MIN_TOTAL_CHARS = 50
@@ -41,7 +44,7 @@ _CHAR_MAP = {
 
 
 #: Where in the header's list of places each stands ([MS-DOC] 2.5.6).
-_PLACE_OF_PIECES, _PLACE_OF_PARAGRAPHS = 33, 13
+_PLACE_OF_PIECES, _PLACE_OF_PARAGRAPHS, _PLACE_OF_LETTERS = 33, 13, 12
 #: The parts of the text, in their order, by where their lengths stand (2.5.4). Not read: comments.
 _PARTS = (
     ("text", 12),
@@ -54,15 +57,40 @@ _PARTS = (
 #: What a property takes, in bytes, by the last three bits of its name (2.6.1); 6 says it itself.
 _SIZES = (1, 1, 2, 4, 2, 2, 0, 3)
 _IN_TABLE, _ENDS_ROW, _DEFINES_TABLE = 0x2416, 0x2417, 0xD608
+_DELETED, _HIDDEN, _BOLD = 0x0800, 0x083C, 0x0835
+#: What ends a paragraph, a cell, a page.
+_ENDS = frozenset("\r\x07\x0c")
+#: A longer bold text is a text in bold.
+HEADING = 300
+#: Edges of cells nearer than this, in twentieths of a point, are one line that a hand drew.
+_NEAR = 60
+
+
+@dataclass(frozen=True)
+class _Cells:
+    """Where a row's cells stand: their edges, and for each how it is merged."""
+
+    edges: tuple[int, ...]
+    merged: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _Look:
+    """What the file says of a stretch of paragraphs."""
+
+    #: 1 to 9: "Heading 1" to "Heading 9", which every Word file has under these numbers
+    style: int = 0
+    in_table: bool = False
+    ends_row: bool = False
+    cells: Optional[_Cells] = None
 
 
 @dataclass(frozen=True)
 class _Paragraph:
     text: str
-    #: 1 to 9: "Heading 1" to "Heading 9", which every Word file has under these numbers
-    style: int
-    in_table: bool
-    ends_row: bool
+    #: The bold words it begins with.
+    bold: str
+    look: _Look
     ends_cell: bool
 
 
@@ -82,7 +110,10 @@ def _by_the_piece_table(ole: olefile.OleFileIO, word: bytes) -> Optional[str]:
     pieces = _pieces(table[start : start + size])
     if not pieces:
         return None
-    letters, where = [], []
+    if sum(length for length, *_ in pieces) > len(word):  # pieces that name the same place again
+        return None
+    letters: list[str] = []
+    where = array("Q")
     for length, at, width in pieces:
         raw = word[at : at + length * width]
         said = raw.decode("cp1252" if width == 1 else "utf-16-le", errors="replace")
@@ -93,16 +124,20 @@ def _by_the_piece_table(ole: olefile.OleFileIO, word: bytes) -> Optional[str]:
             else "".join(chr(c[0]) for c in struct.iter_unpack("<H", raw))
         )
         letters.append(said)
-        where += range(at, at + len(said) * width, width)
+        where.extend(range(at, at + len(said) * width, width))
     text = "".join(letters)
+    start, size = places(_PLACE_OF_LETTERS)
+    text, bold = _looked_at(text, where, _stretches(word, table[start : start + size], 1, _letters))
     start, size = places(_PLACE_OF_PARAGRAPHS)
-    properties = _properties(word, table[start : start + size])
+    properties = _stretches(word, table[start : start + size], 13, _paragraph)
     parts: dict[str, list[str]] = {}
     at = 0
     for part, offset in _PARTS:
         length = struct.unpack_from("<i", word, _lengths_at(word) + offset)[0]
         length = max(0, min(length, len(text) - at))
-        found = _paragraphs(text[at : at + length], where[at : at + length], properties)
+        found = _paragraphs(
+            text[at : at + length], where[at : at + length], bold[at : at + length], properties
+        )
         parts.setdefault(part, []).extend(_blocks(found))
         at += length
     edges = [
@@ -156,64 +191,119 @@ def _pieces(rules: bytes) -> list[Tuple[int, int, int]]:
     return pieces
 
 
-def _properties(word: bytes, pages: bytes) -> list[Tuple[int, int, bool, bool]]:
-    """For each stretch of the file, by where it begins: style, in a table, ends a row."""
+def _stretches(
+    word: bytes, pages: bytes, width: int, read: Callable[[bytes, int, int], Any]
+) -> list[Tuple[int, Any]]:
+    """What the file says of each stretch of itself, by where it begins (2.8.5, 2.8.6)."""
     count = (len(pages) - 4) // 8
-    found = []
+    found: list[Tuple[int, Any]] = []
     for number in range(count):
         page = (struct.unpack_from("<I", pages, (count + 1) * 4 + number * 4)[0] & 0x3FFFFF) * 512
         if page + 512 > len(word):
             continue
         many = word[page + 511]
-        if (many + 1) * 4 + many * 13 > 511:
+        if (many + 1) * 4 + many * width > 511:
             continue
         begins = struct.unpack_from(f"<{many + 1}I", word, page)
         for one in range(many):
-            at = page + word[page + (many + 1) * 4 + one * 13] * 2
-            found.append(
-                (begins[one], *(_said_of(word, at, page + 511) if at > page else (0, False, False)))
-            )
-    return sorted(found)
+            at = word[page + (many + 1) * 4 + one * width] * 2
+            found.append((begins[one], read(word, page + at if at else 0, page + 511)))
+    return sorted(found, key=lambda stretch: stretch[0])
 
 
-def _said_of(word: bytes, at: int, end: int) -> Tuple[int, bool, bool]:
+def _rules(word: bytes, at: int, end: int) -> Iterator[Tuple[int, int, int]]:
+    """The properties of a stretch: the name of each, and where its value begins and ends."""
+    while at + 3 <= end:
+        name = struct.unpack_from("<H", word, at)[0]
+        at += 2
+        size = _SIZES[name >> 13] or 1 + word[at]
+        if name == _DEFINES_TABLE:
+            size = struct.unpack_from("<H", word, at)[0] + 1
+        yield name, at, min(at + size, len(word))
+        at += size
+
+
+def _letters(word: bytes, at: int, page_end: int) -> Tuple[bool, bool]:
+    """Whether letters are to be read, and whether they are bold."""
+    if not at:
+        return True, False
+    said = {
+        name: word[value]
+        for name, value, _ in _rules(word, at + 1, min(at + 1 + word[at], page_end))
+    }
+    # 0x81: the other way than the style; a style that hides its text is none that is seen.
+    unread = said.get(_DELETED, 0) == 1 or said.get(_HIDDEN, 0) in (1, 0x81)
+    return not unread, said.get(_BOLD, 0) in (1, 0x81)
+
+
+def _paragraph(word: bytes, at: int, page_end: int) -> _Look:
+    if not at:
+        return _Look()
     size = word[at] * 2 - 1
     at += 1
     if size < 0:
         size = word[at] * 2
         at += 1
-    end = min(at + size, end)
+    end = min(at + size, page_end)
     if at + 2 > end:
-        return 0, False, False
+        return _Look()
     style = struct.unpack_from("<H", word, at)[0]
-    at += 2
-    in_table = ends_row = False
-    while at + 3 <= end:
-        name = struct.unpack_from("<H", word, at)[0]
-        at += 2
-        if name == _IN_TABLE:
-            in_table = bool(word[at])
-        elif name == _ENDS_ROW:
-            ends_row = bool(word[at])
-        if name == _DEFINES_TABLE:
-            at += struct.unpack_from("<H", word, at)[0] + 1
-        else:
-            at += _SIZES[name >> 13] or 1 + word[at]
-    return style, in_table, ends_row
+    said = {name: (value, upto) for name, value, upto in _rules(word, at + 2, end)}
+    cells = _cells(word[slice(*said[_DEFINES_TABLE])]) if _DEFINES_TABLE in said else None
+
+    def is_on(name: int) -> bool:
+        return name in said and bool(word[said[name][0]])
+
+    return _Look(style, is_on(_IN_TABLE), is_on(_ENDS_ROW), cells)
+
+
+def _cells(value: bytes) -> Optional[_Cells]:
+    """[MS-DOC] 2.9.316: the count, the edges, and twenty bytes for each cell."""
+    if len(value) < 3 or len(value) < 3 + (value[2] + 1) * 2:
+        return None
+    count = value[2]
+    edges = struct.unpack_from(f"<{count + 1}h", value, 3)
+    rules = value[3 + (count + 1) * 2 :].ljust(count * 20, b"\0")
+    merged = tuple(struct.unpack_from("<H", rules, number * 20)[0] for number in range(count))
+    return _Cells(edges, merged)
+
+
+def _looked_at(
+    text: str, where: Sequence[int], looks: list[Tuple[int, Tuple[bool, bool]]]
+) -> Tuple[str, bytearray]:
+    """The text with nothing where it is not to be read, and which of its letters are bold."""
+    bold = bytearray(len(text))
+    if not looks:
+        return text, bold
+    begins = [begin for begin, _ in looks]
+    letters = list(text)
+    begin, end, is_read, is_bold = 1, 0, True, False  # no stretch yet
+    for number, place in enumerate(where):
+        if not begin <= place < end:
+            one = bisect_right(begins, place) - 1
+            begin = begins[one] if one >= 0 else 0
+            end = begins[one + 1] if one + 1 < len(begins) else 1 << 62
+            is_read, is_bold = looks[one][1] if one >= 0 else (True, False)
+        if not is_read and letters[number] not in _ENDS:
+            letters[number] = "\0"
+        bold[number] = is_bold
+    return "".join(letters), bold
 
 
 def _paragraphs(
-    text: str, where: list[int], properties: list[Tuple[int, int, bool, bool]]
+    text: str, where: Sequence[int], bold: bytearray, looks: list[Tuple[int, _Look]]
 ) -> list[_Paragraph]:
-    begins = [one[0] for one in properties]
+    begins = [begin for begin, _ in looks]
     found, start = [], 0
     for end, letter in enumerate(text):
-        if letter not in "\r\x07\x0c" and end + 1 < len(text):
+        if letter not in _ENDS and end + 1 < len(text):
             continue
         one = bisect_right(begins, where[end]) - 1
-        style, in_table, ends_row = properties[one][1:] if one >= 0 else (0, False, False)
+        look = looks[one][1] if one >= 0 else _Look()
+        first_thin = bold.find(0, start, end)
+        begun = text[start : end if first_thin < 0 else first_thin]
         said = _plain(text[start : end + 1])
-        found.append(_Paragraph(said, style, in_table, ends_row, letter == "\x07"))
+        found.append(_Paragraph(said, _plain(begun), look, letter == "\x07"))
         start = end + 1
     return found
 
@@ -237,7 +327,7 @@ def _plain(text: str) -> str:
 def _blocks(paragraphs: list[_Paragraph]) -> list[str]:
     """The paragraphs, and the tables where they stand."""
     blocks: list[str] = []
-    rows: list[list[str]] = []
+    rows: list[Tuple[list[str], Optional[_Cells]]] = []
     row: list[str] = []
     cell: list[str] = []  # a cell may have several paragraphs
 
@@ -246,29 +336,87 @@ def _blocks(paragraphs: list[_Paragraph]) -> list[str]:
             row.append(" ".join(cell))
             cell.clear()
         if row:  # a row that nothing ended
-            rows.append(list(row))
+            rows.append((list(row), None))
             row.clear()
         if rows:
-            blocks.append(to_markdown(rows))
+            blocks.append(_table(rows))
             rows.clear()
 
     for one in paragraphs:
-        if one.ends_row:
-            rows.append(list(row))
+        if one.look.ends_row:
+            rows.append((list(row), one.look.cells))
             row.clear()
-        elif one.in_table:
+        elif one.look.in_table:
             cell.append(one.text)
             if one.ends_cell:
                 row.append(" ".join(filter(None, cell)))
                 cell.clear()
         else:
             close()
-            if one.text:
-                blocks.append(
-                    f"{'#' * min(one.style, 6)} {one.text}" if 1 <= one.style <= 9 else one.text
-                )
+            blocks.append(_written(one))
     close()
     return [block for block in blocks if block]
+
+
+def _written(one: _Paragraph) -> str:
+    if one.text and 1 <= one.look.style <= 9:
+        return f"{'#' * min(one.look.style, 6)} {one.text}"
+    if one.bold and len(one.bold) <= HEADING and one.text.startswith(one.bold):
+        return f"**{one.bold}**{one.text[len(one.bold) :]}"  # how a policy marks its clauses
+    return one.text
+
+
+def _table(rows: list[Tuple[list[str], Optional[_Cells]]]) -> str:
+    """Each cell in the columns that its edges are over.
+
+    🔴 A cell over two columns is written as one wide cell. By their count, the rate after it stood
+    under the next column's name (review, 2026-12-27).
+    """
+    rows = [(_with_the_merged(texts, cells), cells) for texts, cells in rows]
+    known = [cells for texts, cells in rows if cells and len(cells.merged) == len(texts)]
+    if len(known) < len(rows):  # the edges are not all known: by their count, as they come
+        return to_markdown([texts for texts, _ in rows])
+    lines: list[int] = []
+    for edge in sorted({edge for cells in known for edge in cells.edges}):
+        if not lines or edge - lines[-1] > _NEAR:
+            lines.append(edge)
+    grid = [[""] * (len(lines) - 1) for _ in rows]
+    merged: list[Merged] = []
+    begun: dict[int, Merged] = {}  # by its column, a merged cell that may go on
+    for at, ((texts, _), cells) in enumerate(zip(rows, known, strict=True)):
+        for text, edges, rule in zip(texts, pairwise(cells.edges), cells.merged, strict=True):
+            left, after = (max(0, bisect_right(lines, edge) - 1) for edge in edges)
+            if left + 1 >= len(lines):
+                continue
+            if rule & 2 and not text and (before := _beside(begun, at, left)) is not None:
+                begun[before] = replace(begun[before], right=max(left, after - 1))
+                continue  # it is one with the cell before it
+            down = rule >> 5 & 3
+            if down == 1 and left in begun:
+                begun[left] = replace(begun[left], bottom=at)
+                continue
+            grid[at][left] = " ".join(filter(None, (grid[at][left], text)))
+            if left in begun:
+                merged.append(begun.pop(left))
+            begun[left] = Merged(at, at, left, max(left, after - 1))
+    merged += begun.values()
+    return to_markdown(grid, [m for m in merged if m.bottom > m.top or m.right > m.left])
+
+
+def _with_the_merged(texts: list[str], cells: Optional[_Cells]) -> list[str]:
+    """Some programs write no text at all for a cell that is one with the cell before it."""
+    if cells is None or len(texts) + sum(rule >> 1 & 1 for rule in cells.merged) != len(
+        cells.merged
+    ):
+        return texts
+    left = iter(texts)
+    return ["" if rule & 2 else next(left) for rule in cells.merged]
+
+
+def _beside(begun: dict[int, Merged], at: int, left: int) -> Optional[int]:
+    """The column of the cell just before ``left`` in this row."""
+    found = [column for column, one in begun.items() if one.bottom == at and one.right == left - 1]
+    return found[0] if found else None
 
 
 def _parse_fib(word_stream: bytes) -> Optional[Tuple[int, int, bool]]:
