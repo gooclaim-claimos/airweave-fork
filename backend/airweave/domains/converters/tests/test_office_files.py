@@ -118,13 +118,85 @@ def test_a_title_a_note_two_tables_and_a_cell_merged_down() -> None:
     assert to_markdown([]) == to_markdown([["", ""]]) == ""
 
 
-def test_names_in_two_lines_are_as_the_splitter_knows_them() -> None:
-    """ "S.No" is merged down beside "Rate" over "NABH": in the names it stands once."""
-    rows = [["S.No", "Item", "Rate", ""], ["", "", "Non-NABH", "NABH"]]
-    rows += [[str(n), f"Service {n}", "300", "345"] for n in range(1, 200)]
-    text = to_markdown(rows, [Merged(0, 1, 0, 0), Merged(0, 1, 1, 1), Merged(0, 0, 2, 3)])
-    pieces = tables.cut(text)
-    assert len(pieces) > 2 and all("| Non-NABH | NABH |" in piece.text for piece in pieces)
+def _last_piece(rows: list[list[str]], merged: tuple[Merged, ...] = ()) -> list[str]:
+    """What an AI reads of the end of a long table: the splitter repeats title and names."""
+    return tables.cut(to_markdown(rows, merged))[-1].text.split("\n")
+
+
+def _priced(first: int, last: int, columns: int) -> list[list[str]]:
+    return [[f"Row {n}", *(str(n * k) for k in range(2, columns + 1))] for n in range(first, last)]
+
+
+PLANS = ["Age", "Silver", "", "Gold", ""]
+SUMS = ["", "3 Lakh", "5 Lakh", "3 Lakh", "5 Lakh"]
+OVER = (Merged(0, 1, 0, 0), Merged(0, 0, 1, 2), Merged(0, 0, 3, 4))
+
+
+@pytest.mark.parametrize(
+    ("names", "merged", "written"),
+    [
+        ([PLANS, SUMS], OVER, "| Age | Silver 3 Lakh | Silver 5 Lakh | Gold 3 Lakh | Gold 5 Lakh |"),
+        ([PLANS, ["Age", *SUMS[1:]]], (), "| Age | Silver 3 Lakh | Silver 5 Lakh | Gold 3 Lakh | Gold 5 Lakh |"),
+        (
+            [["Age", "Sum insured", "", "", ""], ["", "300000", "500000", "700000", "1000000"]],
+            (Merged(0, 1, 0, 0), Merged(0, 0, 1, 4)),
+            "| Age | Sum insured 300000 | Sum insured 500000 | Sum insured 700000 | Sum insured 1000000 |",
+        ),
+        (
+            [["", "2024", "", "2025", ""], ["Item", "Rate", "", "Rate", ""], ["", "Min", "Max", "Min", "Max"]],
+            (Merged(0, 0, 1, 2), Merged(0, 0, 3, 4), Merged(1, 1, 1, 2), Merged(1, 1, 3, 4)),
+            "| Item | 2024 Rate Min | 2024 Rate Max | 2025 Rate Min | 2025 Rate Max |",
+        ),
+    ],
+)
+def test_names_in_lines_are_one_line_on_every_piece(
+    names: list[list[str]], merged: tuple[Merged, ...], written: str
+) -> None:
+    """🔴 "90 | 900 | 1800" with nothing that says whose sum insured it is for (review)."""
+    assert _last_piece([*names, *_priced(1, 150, 5)], merged)[0] == written
+
+
+def test_a_title_line_of_two_cells_does_not_hide_the_names() -> None:
+    rows = [["City Care Hospital", "", "", "Tariff 2025"], ["S.No", "Service", "General", "ICU"]]
+    rows += [[str(n), f"Service {n}", str(n), str(2 * n)] for n in range(1, 120)]
+    assert _last_piece(rows)[0] == "| City Care Hospital S.No | Service | General | Tariff 2025 ICU |"
+
+
+def test_a_second_table_in_one_block_has_its_own_title_and_names() -> None:
+    """🔴 The premiums of Zone 2 stood under "Zone 1", a corporate rate under "ICU" (review)."""
+    ages = ["Age", "3 Lakh", "5 Lakh", "10 Lakh"]
+    rows = [["Zone 1 (Delhi)", "", "", ""], ages, *_priced(1, 70, 4)]
+    rows += [["Zone 2 (rest of India)", "", "", ""], ages, *_priced(1, 130, 4)]
+    assert _last_piece(rows)[:3:2] == ["Zone 2 (rest of India)", "| Age | 3 Lakh | 5 Lakh | 10 Lakh |"]
+    rows = [["Service", "General", "Private", "ICU"], *_priced(1, 60, 4), ["OPD", "", "", ""]]
+    rows += [["Service", "CGHS rate", "Cash rate", "Corporate rate"], *_priced(60, 150, 4)]
+    assert _last_piece(rows)[:3:2] == ["OPD", "| Service | CGHS rate | Cash rate | Corporate rate |"]
+
+
+def test_a_row_of_text_under_a_heading_is_no_line_of_names() -> None:
+    rows = [["Service", "General", "ICU"], ["Bed", "500", "900"], ["ICU CHARGES", "", ""]]
+    rows += [["Oxygen", "As per actual", "As per actual"], ["Drip", "20", "30"]]
+    assert to_markdown(rows).count("---") == 3
+
+
+def test_after_a_blank_row_the_names_go_on_only_on_proof() -> None:
+    """🔴 "Dental | Covered | Not covered" became the names of eighty benefits (review)."""
+    rows = [["Benefit", "Silver", "Gold"], ["Room", "Covered", "Not covered"], ["", "", ""]]
+    rows += [["Dental", "Covered", "Not covered"]]
+    rows += [[f"Benefit {n}", "Covered", "Not covered"] for n in range(90)]
+    assert _last_piece(rows)[0] == "| Benefit | Silver | Gold |"
+    rows = [["Hospital", "City", "Zone"], ["A", "Surat", "West"], ["", "", ""]]
+    rows += [["Clinic 0", "Delhi", "NCR"], *([f"Clinic {n}", "Pune", "West"] for n in range(120))]
+    assert _last_piece(rows)[0] == "|  |  |  |"  # what is in them was not there before
+
+
+def test_a_heading_from_the_second_column_stands_once() -> None:
+    rows = [["S.No", "Service", "General", "ICU"], ["", "GENERAL WARD", "", ""]]
+    rows += [[str(n), f"Service {n}", str(n), str(2 * n)] for n in range(1, 60)]
+    rows += [["", "ICU CHARGES", "", ""]]
+    rows += [[str(n), f"Service {n}", str(n), str(2 * n)] for n in range(60, 130)]
+    last = _last_piece(rows, (Merged(61, 61, 1, 3),))
+    assert last[2] == "|  | ICU CHARGES |  |  |" and "GENERAL WARD" not in "".join(last)
 
 
 def test_what_is_merged_across_is_said_of_each_plan() -> None:
@@ -134,7 +206,7 @@ def test_what_is_merged_across_is_said_of_each_plan() -> None:
     merged = [Merged(0, 1, 0, 0), Merged(0, 0, 1, 3), Merged(2, 2, 0, 3)]
     text = to_markdown(rows, [*merged, Merged(3, 3, 1, 3), Merged(4, 4, 2, 3)])
     assert text.split("\n") == [
-        "| Cover | Plans |  |  |", "| --- | --- | --- | --- |", "|  | Silver | Gold | Platinum |",
+        "| Cover | Plans Silver | Plans Gold | Plans Platinum |", "| --- | --- | --- | --- |",
         "| GENERAL |  |  |  |",
         "| Ambulance | Rs 2,000 each time | Rs 2,000 each time | Rs 2,000 each time |",
         "| Dental |  | Not covered | Not covered |",
@@ -148,7 +220,7 @@ def test_what_is_said_of_a_table_is_not_its_names() -> None:
         "Hospital: City Care · From: 1 Apr 2025\n\n| No | Service | General | ICU |"
     )
     of_plans = [["Age", "Plan 2025", ""], ["", "Silver", "Gold"], ["18", "100", "200"]]
-    assert to_markdown(of_plans).startswith("| Age | Plan 2025 |  |")
+    assert to_markdown(of_plans).startswith("| Age | Plan 2025 Silver | Plan 2025 Gold |")
 
 
 def test_what_comes_after_a_blank_row_has_not_the_names_above() -> None:
@@ -171,18 +243,6 @@ def test_a_list_that_a_blank_row_parts_goes_on_by_its_numbers() -> None:
     rows = [["No", "Hospital", "City"], *([str(n), f"H{n}", "Pune"] for n in range(1, 4)), [""] * 3]
     rows += [[str(n), f"H{n}", "Delhi"] for n in range(4, 7)]
     assert all("| No | Hospital | City |" in piece.text for piece in tables.cut(to_markdown(rows)))
-
-
-def test_names_in_two_lines_stay_together() -> None:
-    """🔴 "3 Lakh | 5 Lakh" was taken off: nothing said which 4000 is whose (review)."""
-    rows = [["", "3 Lakh", "", "5 Lakh", ""], ["Age", "Individual", "Floater", "Individual", "Floater"]]
-    rows += [["18-25", "4000", "7000", "5000", "9000"]]
-    for merged in ([], [Merged(0, 0, 1, 2), Merged(0, 0, 3, 4)]):
-        assert to_markdown(rows, merged).split("\n")[:3] == [
-            "|  | 3 Lakh |  | 5 Lakh |  |",
-            "| --- | --- | --- | --- | --- |",
-            "| Age | Individual | Floater | Individual | Floater |",
-        ]
 
 
 def test_merged_cells_just_under_the_names_are_filled() -> None:

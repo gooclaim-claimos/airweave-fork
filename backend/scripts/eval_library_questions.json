@@ -165,7 +165,8 @@
       "ask": "What does CGHS pay an NABH hospital for a free PSA test?",
       "words": "Prostate Specific Antigen PSA free rate NABH",
       "together": [
-        "Non-NABH | NABH",
+        "Non-NABH",
+        "NABH",
         "(PSA) - Free",
         "800"
       ]
