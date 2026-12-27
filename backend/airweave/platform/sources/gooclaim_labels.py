@@ -5,8 +5,9 @@ several insurers' wordings. Each uploaded document therefore says which product(
 covers — by the product's IRDAI UIN, printed on page 1 of every policy wording, prospectus
 and customer information sheet — or that it applies to every member ("general").
 
-    at upload       the UIN(s) printed on the first pages are READ (`detect_uins`) and kept
-                    as a suggestion (`detected_uins`) — nothing is decided by the reader
+    at upload       the UIN(s) printed on the first pages are READ (`first_pages.py`,
+                    `detect_uins`) and kept as a suggestion (`detected_uins`) — nothing is
+                    decided by the reader
     the tenant      confirms or changes them (`product_uins`, `applies_to`) in the upload
                     screen; only a confirmed label scopes a search
     a search        Gooclaim's datasources MCP lists these labels and leaves out the
@@ -27,10 +28,6 @@ from pydantic import BaseModel, Field, field_validator
 #: An IRDAI product UIN as printed on a wording: the insurer's and the line's letters,
 #: five digits, "V", six digits (e.g. GODHLIP24179V022324, UNIHLGP25038V042425).
 UIN_PATTERN = re.compile(r"\b[A-Z]{5,9}\d{5}V\d{6}\b")
-#: How much of a document is read for its UIN — it is printed on the first pages.
-FIRST_PAGES = 2
-_TEXT_CHARS = 20_000
-_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".html", ".htm", ".csv", ".json"})
 
 AppliesTo = Literal["products", "general"]
 
@@ -51,25 +48,6 @@ def detect_uins(text: str) -> list[str]:
 
 def normalise_spaces(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text or "")
-
-
-def first_pages_text(path: Path) -> str:
-    """The text of the document's first pages, or "" when it cannot be read here.
-
-    A scanned page has no text layer and Word files are read at sync time. Never raises.
-    """
-    ext = path.suffix.lower()
-    try:
-        if ext == ".pdf":
-            import fitz  # PyMuPDF  # noqa: PLC0415
-
-            with fitz.open(str(path)) as doc:
-                return "\n".join(doc[i].get_text() for i in range(min(FIRST_PAGES, len(doc))))
-        if ext in _TEXT_EXTENSIONS:
-            return path.read_text(encoding="utf-8", errors="ignore")[:_TEXT_CHARS]
-    except Exception:  # an unreadable file is simply not labelled for the tenant
-        return ""
-    return ""
 
 
 class DocumentLabels(BaseModel):
@@ -118,11 +96,9 @@ def write_labels(sidecar_path: Path, labels: DocumentLabels) -> dict[str, Any]:
 
 
 __all__ = [
-    "FIRST_PAGES",
     "UIN_PATTERN",
     "DocumentLabels",
     "detect_uins",
-    "first_pages_text",
     "labels_of",
     "normalise_uin",
     "write_labels",

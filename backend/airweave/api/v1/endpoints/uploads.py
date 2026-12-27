@@ -35,10 +35,11 @@ from airweave.api.context import ApiContext
 from airweave.api.deps import Inject
 from airweave.api.router import TrailingSlashRouter
 from airweave.domains.collections.protocols import CollectionServiceProtocol
+from airweave.domains.converters.first_pages import first_pages_text
 from airweave.domains.converters.readable import why_not
 from airweave.domains.source_connections.protocols import SourceConnectionServiceProtocol
 from airweave.domains.sync_pipeline.async_helpers import run_in_thread_pool
-from airweave.platform.sources.gooclaim_labels import detect_uins, first_pages_text, labels_of
+from airweave.platform.sources.gooclaim_labels import detect_uins, labels_of
 from airweave.platform.sources.gooclaim_upload import (
     SIDECAR_SUFFIX,
     SUPPORTED_EXTENSIONS,
@@ -331,7 +332,7 @@ async def upload_file(
     uploaded_at = datetime.now(tz=timezone.utc)
     uploaded_by = _ctx_user_identifier(ctx)
     # Gooclaim (T531): the product UIN printed on the first pages, as a suggestion.
-    detected = detect_uins(first_pages_text(stored_path))
+    detected = detect_uins(await first_pages_text(stored_path))
 
     sidecar = {
         "upload_id": upload_id,
