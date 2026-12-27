@@ -5,6 +5,8 @@ LAST piece: the splitter repeats title and names on it. A change of `grid.py` is
 new shape is a new line here first.
 """
 
+import random
+
 import pytest
 
 from airweave.domains.converters.grid import Merged, to_markdown
@@ -96,3 +98,19 @@ def test_the_last_piece_says_whose_numbers_it_holds(
         is_title = bool(row) and wanted[0].startswith(row[0])
         if row and row[0] and sum(map(bool, row)) > 1 and not is_title:
             assert [line for line in lines if line.startswith(f"| {row[0]} |")], row
+
+
+def test_no_cell_is_lost_and_no_grid_stops_the_reader() -> None:
+    """🔴 A wider table without names under a narrow one lost its last column (random grids)."""
+    words = ["", "", "Zone 1", "Zone 2", "Age", "Service", "3 Lakh", "300000", "500", "Covered"]
+    words += ["As per actual", "ICU CHARGES", "Any hospital", "Note: x", "Rate", "*", "2025"]
+    for seed in range(4000):
+        rnd = random.Random(seed)
+        high, wide = rnd.randint(1, 12), rnd.randint(1, 6)
+        rows = [[rnd.choice(words) for _ in range(rnd.randint(0, wide))] for _ in range(high)]
+        merged = [
+            M(top, top + rnd.randint(0, 3), left, left + rnd.randint(0, 3))
+            for top, left in ((rnd.randrange(high), rnd.randrange(wide)) for _ in range(3))
+        ]
+        text = to_markdown(rows, merged)
+        assert not [cell for row in rows for cell in row if cell not in text], seed

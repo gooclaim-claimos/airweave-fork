@@ -88,7 +88,11 @@ def to_markdown(rows: Sequence[Sequence[str]], merged: Sequence[Merged] = ()) ->
     parts: list[str] = []
     above: _Table | None = None
     for start, end in _tables(cells):
-        inside = [one.moved(start) for one in merged if start <= one.top < end]
+        inside = [
+            Merged(one.top, one.bottom, one.left, min(one.right, width - 1)).moved(start)
+            for one in merged
+            if start <= one.top < end and one.left < width
+        ]
         said, above = _table(cells[start:end], inside, above)
         parts += said
     return "\n\n".join(parts)
@@ -212,7 +216,7 @@ def _table(
     notes: list[str] = []
     while len(data) > 1 and _says(data[-1]) == 1 and _is_a_note(_text(data[-1])):
         notes.insert(0, _text(data.pop()))  # a short name alone is a service with no price
-    if not has_names and above is not None:
+    if not has_names and above is not None and is_later:
         left, right = above.left, above.right
         if _was_there(data[0], above):
             names = above.names
@@ -373,7 +377,8 @@ def _in_one_line(lines: list[list[str]], merged: list[Merged], first: int) -> li
     for number, line in enumerate(whole[:-1]):
         across = [one for one in merged if one.top == first + number and one.right > one.left]
         for one in across:
-            line[one.left : one.right + 1] = [line[one.left]] * (one.right + 1 - one.left)
+            for column in range(one.left, one.right + 1):
+                line[column] = line[column] or line[one.left]
         if across:
             continue
         for column in range(1, len(line)):  # nothing merged: a name is over what is empty after it
