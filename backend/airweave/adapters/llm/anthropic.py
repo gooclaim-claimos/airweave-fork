@@ -1,8 +1,11 @@
 """Anthropic LLM implementation.
 
-Supports Claude Sonnet 4.5 and Claude Sonnet 4.6 (with extended thinking).
-Uses tool_use for structured output since Anthropic doesn't support
-json_schema response_format directly.
+Supports Claude Sonnet 4.5 and later (with extended thinking).
+
+Gooclaim: structured output is asked for with ``output_config.format`` (a JSON schema),
+never by forcing a tool. 🔴 Claude 5.5 and later answer 400 to a forced ``tool_choice``;
+behind the gateway another model then answered every search plan and nothing said so
+(2026-12-27).
 
 For tool-calling conversations (chat), translates between the
 provider-generic OpenAI-compatible message format and Anthropic's native
@@ -42,7 +45,7 @@ ANSWER_TASK = "knowledge.answer"
 
 
 class AnthropicLLM(BaseLLM):
-    """Anthropic LLM provider using tool_use for structured output."""
+    """Anthropic LLM provider using JSON-schema output for structured output."""
 
     def __init__(
         self,
@@ -107,7 +110,22 @@ class AnthropicLLM(BaseLLM):
         )
 
     def _prepare_schema(self, schema_json: dict[str, Any]) -> dict[str, Any]:
-        return self._clean_schema_basic(schema_json)
+        # Every key required: Claude can skip an optional one, and an enum stays an enum
+        # (the SDK's own transform_schema moves it into the description).
+        return self._normalize_strict_schema(schema_json)
+
+    def _thinking_kwargs(self, thinking: bool) -> dict[str, Any]:
+        """The thinking parameters of a call; `output_config` holds the effort.
+
+        Said out loud when it is off: since Sonnet 4.6 a model thinks when the parameter
+        is left out.
+        """
+        if not thinking:
+            return {"thinking": {"type": "disabled"}}
+        kwargs: dict[str, Any] = {"thinking": {"type": "adaptive"}}
+        if self._effort:
+            kwargs["output_config"] = {"effort": self._effort}
+        return kwargs
 
     async def _call_api(
         self,
@@ -117,36 +135,21 @@ class AnthropicLLM(BaseLLM):
         system_prompt: str,
         thinking: bool = False,
     ) -> T:
-        tool_name = f"generate_{schema.__name__.lower()}"
-        tool = {
-            "name": tool_name,
-            "description": f"Generate a structured {schema.__name__} response.",
-            "input_schema": schema_json,
+        kwargs = self._thinking_kwargs(thinking)
+        kwargs["output_config"] = {
+            **kwargs.get("output_config", {}),
+            "format": {"type": "json_schema", "schema": schema_json},
         }
 
         api_start = time.monotonic()
-        response = await self._client.messages.create(  # type: ignore[call-overload]
+        response = await self._client.messages.create(
             model=self._api_model,
             max_tokens=self._model_spec.max_output_tokens,
             system=system_prompt,
             messages=[{"role": "user", "content": prompt}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": tool_name},
+            **kwargs,
         )
         api_time = time.monotonic() - api_start
-
-        # Extract tool_use block
-        tool_input = None
-        for block in response.content:
-            if block.type == "tool_use" and block.name == tool_name:
-                tool_input = block.input
-                break
-
-        if tool_input is None:
-            raise LLMTransientError(
-                "Anthropic did not return a tool_use block",
-                provider=self._name,
-            )
 
         if response.usage:
             self._logger.debug(
@@ -155,22 +158,14 @@ class AnthropicLLM(BaseLLM):
                 f"out={response.usage.output_tokens}"
             )
 
-        try:
-            if isinstance(tool_input, str):
-                tool_input = json.loads(tool_input)
-            return schema.model_validate(tool_input)
-        except json.JSONDecodeError as e:
+        # The answer is the last text block: a model may think, or say something, before it.
+        texts = [block.text for block in response.content if block.type == "text"]
+        if not texts:
             raise LLMTransientError(
-                f"Anthropic returned invalid JSON: {e}",
+                f"Anthropic returned no text (stop_reason={response.stop_reason})",
                 provider=self._name,
-                cause=e,
-            ) from e
-        except Exception as e:
-            raise LLMTransientError(
-                f"Failed to parse Anthropic response: {e}",
-                provider=self._name,
-                cause=e,
-            ) from e
+            )
+        return self._parse_json_response(texts[-1], schema)
 
     async def _call_api_chat(
         self,
@@ -205,14 +200,7 @@ class AnthropicLLM(BaseLLM):
             "tools": anthropic_tools,
         }
 
-        # Sonnet 4.6 defaults to adaptive thinking when the parameter is
-        # omitted — explicitly disable when not requested.
-        if thinking:
-            kwargs["thinking"] = {"type": "adaptive"}
-            if self._effort:
-                kwargs["output_config"] = {"effort": self._effort}
-        else:
-            kwargs["thinking"] = {"type": "disabled"}
+        kwargs.update(self._thinking_kwargs(thinking))
 
         api_start = time.monotonic()
         response = await self._client.messages.create(**kwargs)

@@ -41,8 +41,8 @@ class BaseLLM(LLMProtocol):
     - model_spec property
     - structured_output() template method (validate → prepare schema → retry loop)
     - Exponential backoff retry logic with typed error classification
-    - Strict-mode schema normalization (for OpenAI-compatible APIs)
-    - Basic schema cleanup (for Anthropic tool_use)
+    - Strict-mode schema normalization (for JSON-schema output)
+    - Basic schema cleanup (for Anthropic tools)
     """
 
     # Defaults — subclasses can override as class constants
@@ -339,7 +339,7 @@ class BaseLLM(LLMProtocol):
 
     @staticmethod
     def _normalize_strict_schema(schema_dict: dict[str, Any]) -> dict[str, Any]:
-        """Normalize JSON schema for strict mode (Cerebras / Groq with GPT-OSS).
+        """Normalize JSON schema for strict mode (Cerebras / Groq with GPT-OSS, Anthropic).
 
         Removes unsupported constraints (minItems, maxItems, pattern, format),
         strips informational fields, and adds additionalProperties: false.
@@ -382,7 +382,7 @@ class BaseLLM(LLMProtocol):
 
     @staticmethod
     def _clean_schema_basic(schema_dict: dict[str, Any]) -> dict[str, Any]:
-        """Light schema cleanup (strip title/examples/default). For Anthropic tool_use."""
+        """Light schema cleanup (strip title/examples/default). For Anthropic tools."""
         normalized = copy.deepcopy(schema_dict)
 
         def _walk(node: Any) -> None:

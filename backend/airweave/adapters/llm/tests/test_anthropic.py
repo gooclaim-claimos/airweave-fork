@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,6 +16,7 @@ from airweave.adapters.llm.exceptions import LLMProviderExhaustedError, LLMTrans
 from airweave.adapters.llm.registry import LLMModelSpec, ThinkingConfig
 from airweave.adapters.tokenizer.registry import TokenizerEncoding, TokenizerType
 from airweave.core.gateway_tenant import set_gateway_tenant
+from airweave.domains.search.classic.types import ClassicSearchStrategy
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -117,38 +119,93 @@ def test_present_but_empty_base_url_falls_back_to_real_anthropic(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_structured_output_returns_parsed(anthropic_llm: AnthropicLLM) -> None:
-    """tool_use content block with valid input is parsed into the Pydantic model."""
-    tool_block = _make_block(
-        "tool_use",
-        name="generate__dummyoutput",
-        input={"key": "value"},
-        id="tc-1",
-    )
-    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response([tool_block]))
+async def test_structured_output_asks_for_a_schema_and_never_forces_a_tool(
+    anthropic_llm: AnthropicLLM,
+) -> None:
+    """Claude 5.5 and later answer 400 to a forced tool (seen live, 2026-12-27)."""
+    create = AsyncMock(return_value=_mock_response([_make_block("text", text='{"key": "value"}')]))
+    anthropic_llm._client.messages.create = create
 
-    result = await anthropic_llm.structured_output(
-        prompt="test prompt",
-        schema=_DummyOutput,
-        system_prompt="sys",
-    )
+    result = await anthropic_llm.structured_output("test prompt", _DummyOutput, "sys")
 
-    assert isinstance(result, _DummyOutput)
-    assert result.key == "value"
+    assert result == _DummyOutput(key="value")
+    sent = create.call_args.kwargs
+    assert "tool_choice" not in sent and "tools" not in sent
+    assert sent["thinking"] == {"type": "disabled"}
+    assert sent["output_config"] == {
+        "format": {
+            "type": "json_schema",
+            "schema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"],
+                "additionalProperties": False,
+            },
+        }
+    }
 
 
 @pytest.mark.asyncio
-async def test_structured_output_no_tool_block_raises(anthropic_llm: AnthropicLLM) -> None:
-    """If no tool_use block is returned, raises LLMTransientError."""
-    text_block = _make_block("text", text="hello")
-    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response([text_block]))
+async def test_structured_output_can_think_and_keeps_the_schema(
+    anthropic_llm: AnthropicLLM,
+) -> None:
+    """The answer is the last text block; the effort stands beside the schema."""
+    blocks = [
+        _make_block("thinking", thinking="hm"),
+        _make_block("text", text="Here is the plan."),
+        _make_block("text", text='{"key": "value"}'),
+    ]
+    create = AsyncMock(return_value=_mock_response(blocks))
+    anthropic_llm._client.messages.create = create
 
-    with pytest.raises(LLMProviderExhaustedError, match="did not return a tool_use"):
-        await anthropic_llm.structured_output(
-            prompt="test prompt",
-            schema=_DummyOutput,
-            system_prompt="sys",
-        )
+    result = await anthropic_llm.structured_output("q", _DummyOutput, "sys", thinking=True)
+
+    assert result.key == "value"
+    sent = create.call_args.kwargs
+    assert sent["thinking"] == {"type": "adaptive"}
+    assert sent["output_config"]["effort"] == "high"
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("blocks", "says"),
+    [
+        ([], "returned no text"),
+        ([_make_block("text", text='{"key": "cut o')], "invalid JSON"),
+        ([_make_block("text", text='{"other": 1}')], "Failed to parse"),
+    ],
+)
+async def test_structured_output_without_a_usable_answer_raises(
+    anthropic_llm: AnthropicLLM, blocks: list[MagicMock], says: str
+) -> None:
+    anthropic_llm._client.messages.create = AsyncMock(return_value=_mock_response(blocks))
+
+    with pytest.raises(LLMProviderExhaustedError, match=says):
+        await anthropic_llm.structured_output("q", _DummyOutput, "sys")
+
+
+def test_the_search_plan_is_a_schema_claude_takes(anthropic_llm: AnthropicLLM) -> None:
+    """What the API refuses must not come into the plan's schema: a backup would answer it."""
+    refused = {"oneOf", "not", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}
+    refused |= {"multipleOf", "maxItems", "uniqueItems", "patternProperties", "prefixItems"}
+
+    def objects(node: Any) -> Iterator[dict[str, Any]]:
+        if isinstance(node, dict):
+            yield node
+            for value in node.values():
+                yield from objects(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from objects(value)
+
+    schema = anthropic_llm._prepare_schema(ClassicSearchStrategy.model_json_schema())
+    for node in objects(schema):
+        assert not refused & node.keys()
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False
+            assert node["required"] == list(node["properties"])
+    assert schema["$defs"]["RetrievalStrategy"]["enum"] == ["semantic", "keyword", "hybrid"]
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -569,8 +626,6 @@ def _wire_llm(monkeypatch, *, base_url: str | None, gateway_model: str | None):
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append({"headers": request.headers, "body": json.loads(request.content)})
-        tool = {"type": "tool_use", "id": "tu_1", "name": "generate__dummyoutput"}
-        tool["input"] = {"key": "v"}
         return httpx.Response(
             200,
             json={
@@ -578,8 +633,8 @@ def _wire_llm(monkeypatch, *, base_url: str | None, gateway_model: str | None):
                 "type": "message",
                 "role": "assistant",
                 "model": "x",
-                "content": [tool],
-                "stop_reason": "tool_use",
+                "content": [{"type": "text", "text": '{"key": "v"}'}],
+                "stop_reason": "end_turn",
                 "stop_sequence": None,
                 "usage": {"input_tokens": 10, "output_tokens": 5},
             },
