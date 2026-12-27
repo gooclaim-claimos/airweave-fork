@@ -324,28 +324,14 @@ async def _search_collection_async(
     client, readable_id: str, query: str, limit: int = 1000
 ) -> List[Dict[str, Any]]:
     """
-    Use Airweave's advanced search API endpoint with all extra features disabled.
-    Always uses a limit of 1000 for comprehensive results.
+    The instant search, by the exact words. Always a limit of 1000 for comprehensive results.
+    An answer that is no answer raises: "nothing found" would pass for "it was deleted".
     """
-
-    # Build the search request with all extra features disabled
-    search_request = {
-        "query": query,
-        "limit": 1000,  # Always use 1000 for comprehensive results
-        "rerank": False,
-        "interpret_filters": False,
-        "expand_query": False,
-        "generate_answer": False,
-        "retrieval_strategy": "keyword",  # Use keyword search for exact string matching
-    }
-
-    try:
-        data = http_utils.http_post(
-            f"/collections/{readable_id}/search", json=search_request
-        )
-        return data.get("results", [])
-    except Exception:
-        return []
+    data = http_utils.http_post(
+        f"/collections/{readable_id}/search/instant",
+        json={"query": query, "limit": 1000, "retrieval_strategy": "keyword"},
+    )
+    return data.get("results", [])
 
 
 async def _token_present_in_collection(
@@ -354,10 +340,6 @@ async def _token_present_in_collection(
     """
     Check if `token` appears in any search result (case-insensitive).
     Uses a fixed limit of 1000 for comprehensive search.
-
-    Note: Search results use the new AirweaveSearchResult structure where fields
-    like `name`, `id`, `textual_representation` are at the top level (not nested
-    in a `payload` dict).
 
     Args:
         client: Airweave client
@@ -380,9 +362,9 @@ async def _token_present_in_collection(
         if results and len(results) > 0:
             logger.info("📋 Sample results (showing up to 3):")
             for i, r in enumerate(results[:3]):
-                score = r.get("score", 0)
+                score = r.get("relevance_score", 0)
                 # New structure: name is at top level, not in payload
-                name = r.get("name") or r.get("id", "Unknown")
+                name = r.get("name") or r.get("entity_id", "Unknown")
                 logger.info(f"   • Result {i+1}: {name} (score: {score:.3f})")
 
         # Check if token is present in any result
@@ -403,8 +385,9 @@ async def _token_present_in_collection(
         return False
 
     except Exception as e:
+        # Raised, not "absent": a search that does not answer proves no deletion.
         get_logger("monke").error(f"❌ Error checking token in collection: {e}")
-        return False
+        raise
 
 
 def _search_limit_from_config(config: TestConfig, default: int = 50) -> int:
@@ -782,7 +765,7 @@ class VerifyCompleteDeletionStep(TestStep):
                     for r in results[:2]:  # Show first 2 results
                         # New structure: id and name are at top level
                         self.logger.info(
-                            f"   Found in vector DB: id={r.get('id')}, name={r.get('name')}"
+                            f"   Found in vector DB: id={r.get('entity_id')}, name={r.get('name')}"
                         )
                 except Exception as e:
                     self.logger.debug(f"Could not get detailed results: {e}")
@@ -850,7 +833,7 @@ class VerifyCompleteDeletionStep(TestStep):
                     )
                     for r in results[:3]:
                         # New structure: name and score are at top level
-                        score = r.get("score")
+                        score = r.get("relevance_score")
                         self.logger.info(
                             f"   - {r.get('name', 'Unknown')} (score: {score})"
                         )

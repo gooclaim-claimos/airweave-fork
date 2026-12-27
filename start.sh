@@ -327,6 +327,10 @@ else
     exit 1
 fi
 
+# Gooclaim: compose refuses every command without the image's name. The one in .env, else what is built here below.
+BACKEND_IMAGE=${BACKEND_IMAGE:-$(sed -n 's/^BACKEND_IMAGE=//p' .env 2>/dev/null | tail -1)}
+export BACKEND_IMAGE=${BACKEND_IMAGE:-sources}
+
 # Find container command
 if docker info >/dev/null 2>&1; then
     CONTAINER_CMD="docker"
@@ -628,9 +632,8 @@ fi
 # -----------------------------------------------------------------------------
 if [[ -z $SKIP_CONTAINER_CREATION ]]; then
     # Gooclaim: the image is built here, never another company's (docker/docker-compose.yml). It is not root.
-    if [[ -z ${BACKEND_IMAGE:-} ]]; then
+    if [[ $BACKEND_IMAGE == sources ]]; then
         $CONTAINER_CMD build -t sources . || exit 1
-        export BACKEND_IMAGE=sources
     fi
     mkdir -p local_storage && chmod a+rwx local_storage
 
@@ -768,7 +771,7 @@ fi
 echo ""
 echo "────────────────────────────────────────────"
 echo "To view logs:     docker logs <container-name>"
-echo "To stop services: docker compose -f docker/docker-compose.yml down"
+echo "To stop services: docker compose -p docker stop"
 echo "To restart:       $SCRIPT_NAME --restart"
 echo "To recreate:      $SCRIPT_NAME --recreate"
 echo ""

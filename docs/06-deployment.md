@@ -69,7 +69,8 @@ A new image, and its name in `.env`. The search schema goes with it.
 5. Look: `docker ps` says `healthy` for both, `/health/ready` is 200, one search answers.
 6. Keep this image and the one before, no more.
 
-The first time on an instance that ran the old way: `sudo chown -R 1000:1000 local_storage`, for the image is not root.
+The first time on an instance that ran the old way: keep `backend/` and `vespa/` with the copy of step 3 (the way back needs them), and
+`sudo chown -R 1000:1000 local_storage`, for the image is not root.
 
 ## Deploying a frontend change
 
