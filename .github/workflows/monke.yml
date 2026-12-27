@@ -57,7 +57,7 @@ jobs:
       - name: Build and push backend image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
-          context: ./backend
+          context: .
           push: true
           tags: ghcr.io/${{ github.repository }}/test-backend:${{ steps.set-tag.outputs.tag }}
           cache-from: type=gha

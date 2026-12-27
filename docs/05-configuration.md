@@ -21,9 +21,9 @@ In compose, the backend and worker read `../.env` through `env_file`, and the
 
 | Variable | Default | Required | Notes |
 |---|---|---|---|
-| `OPENAI_BASE_URL` *(env)* | unset → OpenAI | **yes** | Gateway's OpenAI-compatible base URL. Used by the dense embedder and the old search pipeline; when set, the tenant hook is attached. An empty value is treated as unset |
+| `OPENAI_BASE_URL` *(env)* | unset → OpenAI | **yes** | Gateway's OpenAI-compatible base URL. Used by the dense embedder; when set, the tenant hook is attached. An empty value is treated as unset |
 | `OPENAI_API_KEY` | `None` | **yes** | The gateway virtual key when `OPENAI_BASE_URL` points at the gateway |
-| `DENSE_EMBEDDER` / `EMBEDDING_DIMENSIONS` | `None` | yes | Upstream embedder choice; the model it names must be served by the gateway. Vespa is deployed with `EMBEDDING_DIMENSIONS` (default 1536 in `vespa/init-vespa.sh`) |
+| `DENSE_EMBEDDER` / `EMBEDDING_DIMENSIONS` | `None` | yes | Upstream embedder choice; the model it names must be served by the gateway. Vespa is deployed with `EMBEDDING_DIMENSIONS` (`prepare` stops without it) |
 | `ANTHROPIC_BASE_URL` *(env)* | unset → Anthropic | **yes** | Gateway base URL for the search LLM |
 | `ANTHROPIC_API_KEY` | `None` | **yes** | Gateway virtual key. If no provider in the chain has a key, classic and agentic search return 503 |
 | `ANTHROPIC_GATEWAY_MODEL` *(env)* | `knowledge.answer` with `ANTHROPIC_BASE_URL`, else the model spec's name | — | The task name `knowledge.answer`; the key turns it into a model, set in the Console (AI Control Center). The gateway refuses a model the key is not granted |

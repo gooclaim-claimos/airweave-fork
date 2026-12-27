@@ -226,19 +226,15 @@ async def _create_v2_filter_collection(client: httpx.AsyncClient) -> Dict:
     if not await wait_for_sync(client, stub_connection["id"]):
         pytest.fail("Stub sync did not complete within timeout")
 
-    # Verify stub data is searchable (use regular /search -- cheaper, no LLM dependency)
+    # Verify stub data is searchable (the instant search: no LLM)
     stub_verified = False
     for attempt in range(18):  # up to ~100s (3s x5, 5s x5, 8s x8)
         wait_secs = 3 if attempt < 5 else 5 if attempt < 10 else 8
         await asyncio.sleep(wait_secs)
         verify_resp = await client.post(
-            f"/collections/{readable_id}/search",
+            f"/collections/{readable_id}/search/instant",
             json={
                 "query": "stub",
-                "expand_query": False,
-                "interpret_filters": False,
-                "rerank": False,
-                "generate_answer": False,
                 "limit": 5,
             },
             timeout=60,
@@ -281,13 +277,9 @@ async def _create_v2_filter_collection(client: httpx.AsyncClient) -> Dict:
                 for attempt in range(8):
                     await asyncio.sleep(5)
                     verify_response = await client.post(
-                        f"/collections/{readable_id}/search",
+                        f"/collections/{readable_id}/search/instant",
                         json={
                             "query": "customer OR invoice OR payment",
-                            "expand_query": False,
-                            "interpret_filters": False,
-                            "rerank": False,
-                            "generate_answer": False,
                             "limit": 5,
                         },
                         timeout=60,

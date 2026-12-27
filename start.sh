@@ -627,6 +627,13 @@ fi
 # Start Services (skip if --restart was used)
 # -----------------------------------------------------------------------------
 if [[ -z $SKIP_CONTAINER_CREATION ]]; then
+    # Gooclaim: the image is built here, never another company's (docker/docker-compose.yml). It is not root.
+    if [[ -z ${BACKEND_IMAGE:-} ]]; then
+        $CONTAINER_CMD build -t sources . || exit 1
+        export BACKEND_IMAGE=sources
+    fi
+    mkdir -p local_storage && chmod a+rwx local_storage
+
     # Build compose command with profiles
     compose_args=(--env-file .env -f docker/docker-compose.yml)
     [[ $USE_LOCAL_EMBEDDINGS == true ]] && compose_args+=(--profile local-embeddings)
@@ -654,14 +661,14 @@ if [[ -z $SKIP_HEALTH_CHECKS ]]; then
     # Wait for Vespa
     vespa_check() {
         local init_status init_exit_code doc_status
-        init_status=$($CONTAINER_CMD inspect airweave-vespa-init --format='{{.State.Status}}' 2>/dev/null || echo "not_found")
-        init_exit_code=$($CONTAINER_CMD inspect airweave-vespa-init --format='{{.State.ExitCode}}' 2>/dev/null || echo "1")
+        init_status=$($CONTAINER_CMD inspect airweave-prepare --format='{{.State.Status}}' 2>/dev/null || echo "not_found")
+        init_exit_code=$($CONTAINER_CMD inspect airweave-prepare --format='{{.State.ExitCode}}' 2>/dev/null || echo "1")
 
         # Detect permanent failure: init container crashed
         if [[ $init_status == "exited" && $init_exit_code != "0" ]]; then
             printf "\r\033[K"
-            log_error "Vespa init failed (exit code: $init_exit_code)"
-            log_info "Check logs: $CONTAINER_CMD logs airweave-vespa-init"
+            log_error "The preparation failed (exit code: $init_exit_code)"
+            log_info "Check logs: $CONTAINER_CMD logs airweave-prepare"
             exit 1
         fi
 
@@ -677,14 +684,14 @@ if [[ -z $SKIP_HEALTH_CHECKS ]]; then
         echo ""
         echo "Vespa troubleshooting:"
         echo "  1. Check Vespa logs: $CONTAINER_CMD logs airweave-vespa"
-        echo "  2. Check init logs:  $CONTAINER_CMD logs airweave-vespa-init"
+        echo "  2. Check init logs:  $CONTAINER_CMD logs airweave-prepare"
         echo "  3. Check health:     curl http://localhost:8081/state/v1/health"
         exit 1
     fi
 
     # Wait for backend
     backend_check() {
-        $CONTAINER_CMD exec airweave-backend curl -sf http://localhost:8001/health
+        curl -sf http://localhost:8001/health
     }
 
     if ! wait_for "Backend healthy" 30 backend_check; then
@@ -712,7 +719,7 @@ section "🚀 Airweave Status"
 services_healthy=true
 
 # Check main services
-if $CONTAINER_CMD exec airweave-backend curl -sf http://localhost:8001/health >/dev/null 2>&1; then
+if curl -sf http://localhost:8001/health >/dev/null 2>&1; then
     log_success "Backend API     http://localhost:8001"
 else
     log_error "Backend API     Not responding"

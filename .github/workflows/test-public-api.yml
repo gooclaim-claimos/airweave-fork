@@ -25,7 +25,7 @@ jobs:
       - name: Build test backend image
         run: |
           echo "Building backend image for testing..."
-          docker build -t test-backend:latest ./backend
+          docker build -t test-backend:latest .
 
       - name: Export backend image
         run: docker save test-backend:latest | gzip > /tmp/test-backend-image.tar.gz
@@ -193,11 +193,11 @@ jobs:
           # Verify Vespa schema was deployed with correct dimensions
           echo ""
           echo "Checking Vespa deployment..."
-          VESPA_DIMS=$(docker logs airweave-vespa-init 2>&1 | grep -o "EMBEDDING_DIMENSIONS=[0-9]*" | cut -d= -f2 || echo "unknown")
+          VESPA_DIMS=$(grep -o "^EMBEDDING_DIMENSIONS=[0-9]*" .env | cut -d= -f2 || echo "unknown")
           if [ "$VESPA_DIMS" = "1536" ]; then
             echo "✓ Vespa deployed with EMBEDDING_DIMENSIONS=1536"
           elif [ "$VESPA_DIMS" = "unknown" ]; then
-            echo "Note: Could not verify Vespa dimensions from init logs"
+            echo "Note: Could not verify Vespa dimensions from .env"
           else
             echo "WARNING: Vespa may have unexpected dimensions: $VESPA_DIMS"
           fi

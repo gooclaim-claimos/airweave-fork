@@ -25,6 +25,7 @@ Flow for changes: `feature|fix|chore|docs/<x>` → `release/dev` → `release/ua
 cd backend && poetry install          # Python 3.13
 cd ../frontend && npm install
 cd .. && docker build -t sources .    # then BACKEND_IMAGE=sources in .env
+mkdir -p local_storage && chmod a+rwx local_storage    # the image is not root
 cd docker && docker compose --env-file ../.env up -d
 ```
 

@@ -428,13 +428,9 @@ async def module_source_connection_stripe(
         wait_secs = 3 if attempt < 5 else 5
         await asyncio.sleep(wait_secs)
         verify_resp = await module_api_client.post(
-            f"/collections/{readable_id}/search",
+            f"/collections/{readable_id}/search/instant",
             json={
                 "query": "customer OR invoice OR payment",
-                "expand_query": False,
-                "interpret_filters": False,
-                "rerank": False,
-                "generate_answer": False,
                 "limit": 5,
             },
             timeout=60,

@@ -64,7 +64,8 @@ A new image, and its name in `.env`. The search schema goes with it.
    docker compose --env-file ../.env -f docker-compose.yml up -d prepare backend temporal-worker
    ```
 
-   `prepare` runs first. When it fails nothing after it is started: `docker logs airweave-prepare`.
+   `prepare` runs first. When it fails nothing after it is started: `docker logs airweave-prepare`. Vespa may still have been busy
+   with a changed schema (it is given three minutes): the same command again goes on from there.
 5. Look: `docker ps` says `healthy` for both, `/health/ready` is 200, one search answers.
 6. Keep this image and the one before, no more.
 
@@ -95,6 +96,9 @@ the documents read again come before the others.
 
 ## Rollback
 
+- 🔴 Back over 2026-12-27, to the image before `/Dockerfile`'s: it does not run under this compose file (it starts the API whatever it
+  is told). Put back what was saved with that deploy, all of it: the compose file, `.env`, `backend/` and `vespa/`; then
+  `up -d --no-deps --force-recreate backend temporal-worker`. The files under `local_storage` can stay user 1000's: it was root.
 - Backend: the name of the image before, in `.env`, and the same command. `prepare` then puts THAT version's search schema back
   too. 🔴 Vespa refuses a document with a field its schema does not have: no sync may run while it goes back.
   A migration that already ran stays applied. All four Gooclaim revisions have a

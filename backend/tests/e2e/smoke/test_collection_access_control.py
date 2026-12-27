@@ -20,9 +20,9 @@ class TestCollectionAccessControl:
         # Use a collection ID that definitely doesn't exist
         fake_collection_id = "nonexistent-collection-xyz-12345"
 
-        response = await api_client.get(
-            f"/collections/{fake_collection_id}/search",
-            params={"query": "test query", "response_type": "raw"},
+        response = await api_client.post(
+            f"/collections/{fake_collection_id}/search/instant",
+            json={"query": "test"},
         )
 
         assert response.status_code == 404
@@ -37,7 +37,7 @@ class TestCollectionAccessControl:
         fake_collection_id = "nonexistent-collection-xyz-12345"
 
         response = await api_client.post(
-            f"/collections/{fake_collection_id}/search",
+            f"/collections/{fake_collection_id}/search/classic",
             json={
                 "query": "test query",
                 "response_type": "raw",
@@ -93,16 +93,16 @@ class TestCollectionAccessControl:
         """Test that search error messages follow the expected format."""
         fake_collection_id = "test-nonexistent-123"
 
-        response = await api_client.get(
-            f"/collections/{fake_collection_id}/search",
-            params={"query": "test", "response_type": "raw"},
+        response = await api_client.post(
+            f"/collections/{fake_collection_id}/search/instant",
+            json={"query": "test"},
         )
 
         assert response.status_code == 404
         error = response.json()
 
         # Verify error message format matches the implementation
-        expected_message = f"Collection '{fake_collection_id}' not found."
+        expected_message = f"Collection '{fake_collection_id}' not found"
         assert error["detail"] == expected_message
 
     @pytest.mark.asyncio
@@ -111,7 +111,7 @@ class TestCollectionAccessControl:
         fake_collection_id = "test-nonexistent-456"
 
         response = await api_client.post(
-            f"/collections/{fake_collection_id}/search",
+            f"/collections/{fake_collection_id}/search/classic",
             json={"query": "test", "response_type": "raw"},
         )
 
@@ -119,7 +119,7 @@ class TestCollectionAccessControl:
         error = response.json()
 
         # Verify error message format matches the implementation
-        expected_message = f"Collection '{fake_collection_id}' not found."
+        expected_message = f"Collection '{fake_collection_id}' not found"
         assert error["detail"] == expected_message
 
     @pytest.mark.asyncio
@@ -137,9 +137,9 @@ class TestCollectionAccessControl:
         assert response.status_code in [200, 204]
 
         # Try to search the deleted collection
-        response = await api_client.get(
-            f"/collections/{collection_id}/search",
-            params={"query": "test", "response_type": "raw"},
+        response = await api_client.post(
+            f"/collections/{collection_id}/search/instant",
+            json={"query": "test"},
         )
 
         assert response.status_code == 404
@@ -164,7 +164,7 @@ class TestCollectionAccessControl:
 
         # Try to advanced search the deleted collection
         response = await api_client.post(
-            f"/collections/{collection_id}/search",
+            f"/collections/{collection_id}/search/classic",
             json={"query": "test", "response_type": "raw"},
         )
 
@@ -185,9 +185,9 @@ class TestCollectionAccessControl:
         ]
 
         for collection_id in special_ids:
-            response = await api_client.get(
-                f"/collections/{collection_id}/search",
-                params={"query": "test", "response_type": "raw"},
+            response = await api_client.post(
+                f"/collections/{collection_id}/search/instant",
+            json={"query": "test"},
             )
 
             # Should return 404 since these don't exist
@@ -201,14 +201,14 @@ class TestCollectionAccessControl:
         fake_collection_id = "consistent-test-collection"
 
         # Test regular search
-        response1 = await api_client.get(
-            f"/collections/{fake_collection_id}/search",
-            params={"query": "test", "response_type": "raw"},
+        response1 = await api_client.post(
+            f"/collections/{fake_collection_id}/search/instant",
+            json={"query": "test"},
         )
 
         # Test advanced search
         response2 = await api_client.post(
-            f"/collections/{fake_collection_id}/search",
+            f"/collections/{fake_collection_id}/search/classic",
             json={"query": "test", "response_type": "raw"},
         )
 
@@ -220,6 +220,6 @@ class TestCollectionAccessControl:
         error1 = response1.json()
         error2 = response2.json()
 
-        expected_message = f"Collection '{fake_collection_id}' not found."
+        expected_message = f"Collection '{fake_collection_id}' not found"
         assert error1["detail"] == expected_message
         assert error2["detail"] == expected_message

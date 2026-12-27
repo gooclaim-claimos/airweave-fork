@@ -40,20 +40,15 @@ class _SystemMetadata(BaseModel):
     chunk_index: Optional[int] = None
 
 
-class AirweaveSearchResult(BaseModel):
-    """Minimal mirror of the API search-result payload for E2E assertions."""
+class SearchResult(BaseModel):
+    """What these tests ask of a result of POST /collections/{id}/search/instant."""
 
-    id: str
-    score: float
+    relevance_score: float
     entity_id: str
     name: str
     textual_representation: str
-    system_metadata: _SystemMetadata
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
-    breadcrumbs: list = Field(default_factory=list)
-    access: Optional[dict] = None
-    source_fields: dict = Field(default_factory=dict)
+    data_sources_system_metadata: _SystemMetadata
+
 
 # OCR-friendly word list for tracking tokens (common, unambiguous words)
 _TRACKING_WORDS = [
@@ -91,20 +86,20 @@ class SyncedFileStubContext:
     tracking_string: str
     sync_job: Dict  # raw job dict from the jobs endpoint
     sync_status: str  # "completed" | "error" | "failed" | "cancelled"
-    search_results: List[AirweaveSearchResult] = field(default_factory=list)
+    search_results: List[SearchResult] = field(default_factory=list)
 
     # ── convenience helpers ───────────────────────────────────────────
 
-    def results_of_type(self, entity_type: str) -> List[AirweaveSearchResult]:
+    def results_of_type(self, entity_type: str) -> List[SearchResult]:
         """Return results matching a specific entity type."""
         return [
             r for r in self.search_results
-            if r.system_metadata.entity_type == entity_type
+            if r.data_sources_system_metadata.entity_type == entity_type
         ]
 
     def results_with_tracking(
         self, entity_type: str
-    ) -> List[AirweaveSearchResult]:
+    ) -> List[SearchResult]:
         """Return results of *entity_type* whose textual_representation
         contains the tracking string."""
         return [
@@ -114,7 +109,7 @@ class SyncedFileStubContext:
 
     @property
     def entity_types_found(self) -> set[str]:
-        return {r.system_metadata.entity_type for r in self.search_results}
+        return {r.data_sources_system_metadata.entity_type for r in self.search_results}
 
 
 # =========================================================================
@@ -158,29 +153,25 @@ async def _do_search(
     readable_id: str,
     query: str,
     limit: int = SEARCH_LIMIT,
-) -> List[AirweaveSearchResult]:
+) -> List[SearchResult]:
     """Keyword search, deserialise into Pydantic models."""
     payload = {
         "query": query,
         "retrieval_strategy": "keyword",
-        "expand_query": False,
-        "interpret_filters": False,
-        "rerank": False,
-        "generate_answer": False,
         "limit": limit,
     }
     resp = await client.post(
-        f"/collections/{readable_id}/search",
+        f"/collections/{readable_id}/search/instant",
         json=payload,
         timeout=60,
     )
     if resp.status_code != 200:
         pytest.fail(f"Search failed ({resp.status_code}): {resp.text}")
 
-    results: List[AirweaveSearchResult] = []
+    results: List[SearchResult] = []
     for raw in resp.json().get("results", []):
         try:
-            results.append(AirweaveSearchResult.model_validate(raw))
+            results.append(SearchResult.model_validate(raw))
         except ValidationError as e:
             pytest.fail(f"Result deserialisation error: {e}\nRaw: {raw}")
     return results
@@ -261,7 +252,7 @@ async def synced_file_stub() -> SyncedFileStubContext:
             "PptxFileStubEntity",
             "DocxFileStubEntity",
         }
-        results: List[AirweaveSearchResult] = []
+        results: List[SearchResult] = []
         print(f"Searching for: {tracking_string}")
 
         for attempt in range(15):  # up to ~90s for indexing lag
@@ -270,7 +261,7 @@ async def synced_file_stub() -> SyncedFileStubContext:
             results = await _do_search(
                 client, collection_readable_id, tracking_string
             )
-            found_types = {r.system_metadata.entity_type for r in results}
+            found_types = {r.data_sources_system_metadata.entity_type for r in results}
             missing = expected_types - found_types
             if not missing:
                 print(
@@ -283,7 +274,7 @@ async def synced_file_stub() -> SyncedFileStubContext:
                 f"missing types: {missing}, retrying..."
             )
         else:
-            found_types = {r.system_metadata.entity_type for r in results}
+            found_types = {r.data_sources_system_metadata.entity_type for r in results}
             print(
                 f"Search returned {len(results)} results  "
                 f"(types: {', '.join(sorted(found_types))}) — some types still missing after retries"
@@ -464,33 +455,33 @@ class TestFileStubSync:
 
         for result in ctx.search_results:
             # entity_type is non-empty
-            assert result.system_metadata.entity_type, (
-                f"Result {result.id} has empty entity_type"
+            assert result.data_sources_system_metadata.entity_type, (
+                f"Result {result.entity_id} has empty entity_type"
             )
 
             # source_name is set to file_stub
-            assert result.system_metadata.source_name == "file_stub", (
-                f"Result {result.id} has source_name="
-                f"'{result.system_metadata.source_name}', expected 'file_stub'"
+            assert result.data_sources_system_metadata.source_name == "file_stub", (
+                f"Result {result.entity_id} has source_name="
+                f"'{result.data_sources_system_metadata.source_name}', expected 'file_stub'"
             )
 
             # textual_representation is non-empty
             assert result.textual_representation.strip(), (
-                f"Result {result.id} ({result.system_metadata.entity_type}) "
+                f"Result {result.entity_id} ({result.data_sources_system_metadata.entity_type}) "
                 f"has empty textual_representation"
             )
 
             # entity_id is present
             assert result.entity_id, (
-                f"Result {result.id} has empty entity_id"
+                f"Result {result.entity_id} has empty entity_id"
             )
 
             # name is present
             assert result.name, (
-                f"Result {result.id} has empty name"
+                f"Result {result.entity_id} has empty name"
             )
 
             # score is non-negative
-            assert result.score >= 0, (
-                f"Result {result.id} has negative score: {result.score}"
+            assert result.relevance_score >= 0, (
+                f"Result {result.entity_id} has negative score: {result.relevance_score}"
             )

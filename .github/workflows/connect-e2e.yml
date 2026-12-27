@@ -36,7 +36,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Build backend image
-        run: docker build -t test-backend:latest ./backend
+        run: docker build -t test-backend:latest .
 
       - name: Build connect image
         run: docker build -t test-connect:latest -f connect/Dockerfile .

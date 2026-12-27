@@ -183,14 +183,10 @@ async def test_sync_with_special_tokens_inject_flag(
             await asyncio.sleep(wait_secs)
 
             search_response = await client.post(
-                f"/collections/{collection_readable_id}/search",
+                f"/collections/{collection_readable_id}/search/instant",
                 json={
                     "query": "test content",
                     "limit": 10,
-                    "expand_query": False,
-                    "interpret_filters": False,
-                    "rerank": False,
-                    "generate_answer": False,
                 },
                 timeout=60,
             )
