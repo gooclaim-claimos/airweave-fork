@@ -12,7 +12,11 @@ import pytest
 from pydantic import BaseModel
 
 from airweave.adapters.llm.anthropic import AnthropicLLM
-from airweave.adapters.llm.exceptions import LLMProviderExhaustedError, LLMTransientError
+from airweave.adapters.llm.exceptions import (
+    LLMFatalError,
+    LLMProviderExhaustedError,
+    LLMTransientError,
+)
 from airweave.adapters.llm.registry import LLMModelSpec, ThinkingConfig
 from airweave.adapters.tokenizer.registry import TokenizerEncoding, TokenizerType
 from airweave.core.gateway_tenant import set_gateway_tenant
@@ -131,8 +135,9 @@ async def test_structured_output_asks_for_a_schema_and_never_forces_a_tool(
     assert result == _DummyOutput(key="value")
     sent = create.call_args.kwargs
     assert "tool_choice" not in sent and "tools" not in sent
-    assert sent["thinking"] == {"type": "disabled"}
+    assert "thinking" not in sent  # "disabled" is a 400 from Claude 5.5 on
     assert sent["output_config"] == {
+        "effort": "low",
         "format": {
             "type": "json_schema",
             "schema": {
@@ -185,6 +190,38 @@ async def test_structured_output_without_a_usable_answer_raises(
         await anthropic_llm.structured_output("q", _DummyOutput, "sys")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+async def test_a_refused_or_cut_answer_is_named_and_not_asked_for_again(
+    anthropic_llm: AnthropicLLM, stop: str
+) -> None:
+    response = _mock_response([_make_block("text", text="I can't")])
+    response.stop_reason = stop
+    create = AsyncMock(return_value=response)
+    anthropic_llm._client.messages.create = create
+    anthropic_llm._max_retries = 3
+
+    with pytest.raises(LLMFatalError, match=stop):
+        await anthropic_llm.structured_output("q", _DummyOutput, "sys")
+    assert create.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_plan_is_reported_without_the_users_words(
+    anthropic_llm: AnthropicLLM, caplog: pytest.LogCaptureFixture
+) -> None:
+    condition = {"field": "created_at", "operator": "equals", "value": "Ravi Kumar diabetes"}
+    plan = {"query": {"primary": "q", "variations": []}, "retrieval_strategy": "hybrid"}
+    plan["filter_groups"] = [{"conditions": [condition]}]
+    anthropic_llm._client.messages.create = AsyncMock(
+        return_value=_mock_response([_make_block("text", text=json.dumps(plan))])
+    )
+
+    with pytest.raises(LLMProviderExhaustedError, match="filter_groups.0.conditions.0") as error:
+        await anthropic_llm.structured_output("q", ClassicSearchStrategy, "sys")
+    assert "Ravi" not in str(error.value) + caplog.text
+
+
 def test_the_search_plan_is_a_schema_claude_takes(anthropic_llm: AnthropicLLM) -> None:
     """What the API refuses must not come into the plan's schema: a backup would answer it."""
     refused = {"oneOf", "not", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}
@@ -205,6 +242,7 @@ def test_the_search_plan_is_a_schema_claude_takes(anthropic_llm: AnthropicLLM) -
         if node.get("type") == "object":
             assert node["additionalProperties"] is False
             assert node["required"] == list(node["properties"])
+    assert schema["$defs"]["FilterGroup"]["properties"]["conditions"]["minItems"] == 1
     assert schema["$defs"]["RetrievalStrategy"]["enum"] == ["semantic", "keyword", "hybrid"]
 
 
@@ -247,8 +285,8 @@ async def test_chat_returns_tool_calls(anthropic_llm: AnthropicLLM) -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_thinking_disabled(anthropic_llm: AnthropicLLM) -> None:
-    """When thinking=False, kwargs include thinking: {type: disabled}."""
+async def test_chat_without_thinking_says_low_effort_never_disabled(anthropic_llm: AnthropicLLM) -> None:
+    """Claude 5.5 and later answer 400 to thinking: {type: disabled}."""
     mock_create = AsyncMock(return_value=_mock_response([_make_block("text", text="hi")]))
     anthropic_llm._client.messages.create = mock_create
 
@@ -260,8 +298,8 @@ async def test_chat_thinking_disabled(anthropic_llm: AnthropicLLM) -> None:
     )
 
     call_kwargs = mock_create.call_args.kwargs
-    assert call_kwargs["thinking"] == {"type": "disabled"}
-    assert "output_config" not in call_kwargs
+    assert "thinking" not in call_kwargs
+    assert call_kwargs["output_config"] == {"effort": "low"}
 
 
 @pytest.mark.asyncio

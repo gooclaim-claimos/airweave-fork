@@ -17,7 +17,7 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from airweave.adapters.llm.exceptions import (
     LLMFatalError,
@@ -338,32 +338,36 @@ class BaseLLM(LLMProtocol):
     # ── Schema normalization utilities ────────────────────────────────────
 
     @staticmethod
-    def _normalize_strict_schema(schema_dict: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_strict_schema(
+        schema_dict: dict[str, Any], *, keep_min_items: bool = False
+    ) -> dict[str, Any]:
         """Normalize JSON schema for strict mode (Cerebras / Groq with GPT-OSS, Anthropic).
 
         Removes unsupported constraints (minItems, maxItems, pattern, format),
         strips informational fields, and adds additionalProperties: false.
+        `keep_min_items` keeps "at least one" for a provider that enforces it (Anthropic).
         """
         normalized = copy.deepcopy(schema_dict)
-        BaseLLM._walk_strict(normalized)
+        BaseLLM._walk_strict(normalized, keep_min_items)
         return normalized
 
     @staticmethod
-    def _walk_strict(node: Any) -> None:
+    def _walk_strict(node: Any, keep_min_items: bool = False) -> None:
         """Recursively normalize a schema node for strict mode."""
         if isinstance(node, dict):
-            BaseLLM._strip_strict_constraints(node)
+            BaseLLM._strip_strict_constraints(node, keep_min_items)
             for v in node.values():
-                BaseLLM._walk_strict(v)
+                BaseLLM._walk_strict(v, keep_min_items)
         elif isinstance(node, list):
             for v in node:
-                BaseLLM._walk_strict(v)
+                BaseLLM._walk_strict(v, keep_min_items)
 
     @staticmethod
-    def _strip_strict_constraints(node: dict[str, Any]) -> None:
+    def _strip_strict_constraints(node: dict[str, Any], keep_min_items: bool = False) -> None:
         """Strip unsupported type constraints and informational fields for strict mode."""
         if node.get("type") == "array":
-            node.pop("minItems", None)
+            if not (keep_min_items and node.get("minItems") in (0, 1)):
+                node.pop("minItems", None)
             node.pop("maxItems", None)
             if "prefixItems" in node:
                 node["items"] = False
@@ -413,9 +417,13 @@ class BaseLLM(LLMProtocol):
                 provider=self._name,
                 cause=e,
             ) from e
-        except Exception as e:
+        except ValidationError as e:
+            # Gooclaim: which field and why, never its value. The value is written from the
+            # user's question, and this message is logged.
+            wrong = ", ".join(
+                f"{'.'.join(map(str, error['loc'])) or 'answer'}: {error['type']}"
+                for error in e.errors(include_url=False, include_context=False, include_input=False)
+            )
             raise LLMTransientError(
-                f"Failed to parse {self._name} response: {e}",
-                provider=self._name,
-                cause=e,
-            ) from e
+                f"Failed to parse {self._name} response: {wrong}", provider=self._name
+            ) from None

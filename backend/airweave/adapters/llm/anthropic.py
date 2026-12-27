@@ -1,6 +1,6 @@
 """Anthropic LLM implementation.
 
-Supports Claude Sonnet 4.5 and later (with extended thinking).
+Supports Claude Sonnet 4.6 and later (adaptive thinking).
 
 Gooclaim: structured output is asked for with ``output_config.format`` (a JSON schema),
 never by forcing a tool. 🔴 Claude 5.5 and later answer 400 to a forced ``tool_choice``;
@@ -28,7 +28,7 @@ from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 from pydantic import BaseModel
 
 from airweave.adapters.llm.base import BaseLLM
-from airweave.adapters.llm.exceptions import LLMTransientError
+from airweave.adapters.llm.exceptions import LLMFatalError, LLMTransientError
 from airweave.adapters.llm.registry import LLMModelSpec
 from airweave.adapters.llm.tool_response import (
     LLMResponse,
@@ -42,6 +42,9 @@ T = TypeVar("T", bound=BaseModel)
 #: What the gateway is asked for when ANTHROPIC_GATEWAY_MODEL names nothing else:
 #: a task, never a model (T542).
 ANSWER_TASK = "knowledge.answer"
+
+#: Answers that hold no whole JSON, and would not the second time either.
+_NO_ANSWER = frozenset({"refusal", "max_tokens", "model_context_window_exceeded"})
 
 
 class AnthropicLLM(BaseLLM):
@@ -112,16 +115,17 @@ class AnthropicLLM(BaseLLM):
     def _prepare_schema(self, schema_json: dict[str, Any]) -> dict[str, Any]:
         # Every key required: Claude can skip an optional one, and an enum stays an enum
         # (the SDK's own transform_schema moves it into the description).
-        return self._normalize_strict_schema(schema_json)
+        return self._normalize_strict_schema(schema_json, keep_min_items=True)
 
     def _thinking_kwargs(self, thinking: bool) -> dict[str, Any]:
         """The thinking parameters of a call; `output_config` holds the effort.
 
-        Said out loud when it is off: since Sonnet 4.6 a model thinks when the parameter
-        is left out.
+        🔴 Never "disabled": from Claude 5.5 on it is a 400, and the gateway drops it, so the
+        model thought at its highest default effort. "No thinking" is asked for as Anthropic
+        says: the field left out, and a low effort.
         """
         if not thinking:
-            return {"thinking": {"type": "disabled"}}
+            return {"output_config": {"effort": "low"}} if self._effort else {}
         kwargs: dict[str, Any] = {"thinking": {"type": "adaptive"}}
         if self._effort:
             kwargs["output_config"] = {"effort": self._effort}
@@ -156,6 +160,12 @@ class AnthropicLLM(BaseLLM):
                 f"[AnthropicLLM] API call in {api_time:.2f}s, "
                 f"tokens: in={response.usage.input_tokens}, "
                 f"out={response.usage.output_tokens}"
+            )
+
+        if response.stop_reason in _NO_ANSWER:
+            raise LLMFatalError(
+                f"Anthropic gave no whole answer (stop_reason={response.stop_reason})",
+                provider=self._name,
             )
 
         # The answer is the last text block: a model may think, or say something, before it.
