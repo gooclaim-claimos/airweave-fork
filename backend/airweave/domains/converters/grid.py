@@ -38,11 +38,18 @@ _VALUE = re.compile(
     r"|(?:as per|on|at|up ?to|within|above|below|upon|subject|per)\b.*\w|(?:max|min)\b.*\d|[✓✗☑☒]",
     re.IGNORECASE,
 )
-#: How the first column of a table is called.
+#: "3000 per day", "30% of the fee", "Rs. 1500": a price, no name. "3 Lakh" and "2025" may be one,
+#: "2000 per day" is not a year.
+_YEAR = r"(?:19|20)\d\d\b(?!\W*(?:per|a|each|for|rs|inr|day|hour|visit|session|sitting)\b|\s*[%+])"
+_AMOUNT = re.compile(
+    rf"\W*(?!{_YEAR})(?:rs|inr)?\W*\d[\d,.]*(?!\d)(?!\s*(?:lakhs?|lacs?|cr|crores?|l)\b)",
+    re.IGNORECASE,
+)
+#: How the first column of a table is called. Not "Bed" or "Surgery": rows are called so too.
 _FIRST_NAME = re.compile(
     r"\W*(?:(?:s|sl|sr|serial)\W*(?:no|number)?|no|#|code|age(?: (?:band|group|in years))?|year"
     r"|(?:name of (?:the )?)?(?:service|item|particular|description|benefit|cover|coverage|plan"
-    r"|room|bed|investigation|surgery|operation|implant|relationship|package|procedure|treatment|test|department|speciality|specialty|hospital|city|state|location"
+    r"|room|relationship|package|procedure|treatment|test|department|speciality|specialty|hospital|city|state|location"
     r"|category|ward|sum insured|type|name|document|disease|illness|feature|section|clause)s?"
     r"(?: (?:name|code|type|category|description))?|क्र.*|विवरण|सेवा|आयु)\W*$",
     re.IGNORECASE,
@@ -152,6 +159,7 @@ def _are_over_numbers(
         bool(columns)
         and not _has_bare_number(row)
         and not _is_value(row)
+        and not any(_AMOUNT.match(row[n]) for n in columns)
         and all(_BARE_NUMBER.match(after[n]) and _are_numbers(held.get(n, ())) for n in columns)
     )
 

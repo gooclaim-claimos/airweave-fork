@@ -77,6 +77,12 @@ SHAPES: list[tuple[str, list[list[str]], tuple[Merged, ...], list[str]]] = [
     ("zones under one line of names", [["Zone 1"], AGES, *_priced("Age", 4, 1, 70), ["Zone 2"], *_priced("Age", 4)], (), ["| Age | 3 Lakh | 5 Lakh | 10 Lakh |", "| **Zone 2** |  |  |  |"]),
     ("a service like the title", [["Room charges"], WARDS, *_priced("Bed", 4, 1, 60), ["Room service"], *_priced("Bed", 4, 60)], (), ["Room charges", "| Service | General | Private | ICU |"]),
     ("names that are in no list", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["LABORATORY"], ["Assay", "Day rate", "Night rate"], *_priced("Test", 3)], (), ["LABORATORY", "| Assay | Day rate | Night rate |"]),
+    ("a price in words under a heading", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["SURGERY"], ["Implants", "At actuals", "At actuals"], *_priced("Item", 3)], (), ["| Service | General | Private |", "| SURGERY |  |  |"]),
+    ("a price for a day under a heading", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["SURGERY"], ["Bed", "2000 per day", "2050/day"], *_priced("Item", 3)], (), ["| Service | General | Private |", "| SURGERY |  |  |"]),
+    ("a part of a fee under a heading", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["SURGERY"], ["Anaesthetist", "30% of surgeon fee", "30% of surgeon fee"], *_priced("Item", 3)], (), ["| Service | General | Private |", "| SURGERY |  |  |"]),
+    ("a price in rupees under a heading", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["SURGERY"], ["Ventilator", "Rs. 1500", "Rs. 2000"], *_priced("Item", 3)], (), ["| Service | General | Private |", "| SURGERY |  |  |"]),
+    ("one merged name over a bed", [["Category", "Rate", ""], ["Bed", "3000 per day", "4000 per day"], *_priced("Item", 3)], (M(0, 0, 1, 2),), ["| Category | Rate |  |"]),
+    ("years as names under a heading", [WARDS[:3], *_priced("Bed", 3, 1, 60), ["LABORATORY"], ["Assay", "Rate 2024", "Rate 2025"], *_priced("Test", 3)], (), ["LABORATORY", "| Assay | Rate 2024 | Rate 2025 |"]),
 ]  # fmt: skip
 
 
