@@ -159,7 +159,9 @@ def test_names_in_lines_are_one_line_on_every_piece(
 def test_a_title_line_of_two_cells_does_not_hide_the_names() -> None:
     rows = [["City Care Hospital", "", "", "Tariff 2025"], ["S.No", "Service", "General", "ICU"]]
     rows += [[str(n), f"Service {n}", str(n), str(2 * n)] for n in range(1, 120)]
-    assert _last_piece(rows)[0] == "| City Care Hospital S.No | Service | General | Tariff 2025 ICU |"
+    said = _last_piece(rows)
+    assert said[0] == "City Care Hospital · Tariff 2025"
+    assert "| S.No | Service | General | ICU |" in said
 
 
 def test_a_second_table_in_one_block_has_its_own_title_and_names() -> None:

@@ -6,6 +6,8 @@ every piece, so what is in it must be the names, all of them, and nothing else:
 
 - names in two or three lines are written as one: "Silver" over "3 Lakh | 5 Lakh" is "Silver 3
   Lakh | Silver 5 Lakh". A premium that does not say its sum insured is of no use;
+- a row says what it is about in its first cell, a second line of names does not: "Room rent | 1% |
+  2%" under "Benefit | Silver | Gold" is a row, and was on every piece as a name (review);
 - a table begins at a blank row, and where the names come again, or others do, under a line of their
   own ("Zone 2"). 🔴 Zone 2's premiums stood under "Zone 1" (review, 2026-12-27);
 - a wrong name is worse than none. Rows after a blank one get the names above only when what is in
@@ -110,24 +112,35 @@ def _where_another_begins(
     row, before = cells[number], cells[number - 1]
     has_a_title = _says(before) == 1 and number - 1 > start
     is_again = row == names and not _has_bare_number(row)
-    if is_again or (
-        has_a_title and _are_names(row, names) and _says(cells[number + 1 : number + 2])
-    ):
+    is_other = (
+        has_a_title
+        and number + 1 < len(cells)
+        and _are_names(row, names, under_a_title=True, after=cells[number + 1])
+    )
+    if is_again or is_other:
         return number - 1 if has_a_title else number
     return None
 
 
-def _are_names(row: Sequence[str], above: Sequence[str]) -> bool:
-    """Whether a row of text is the names of a table: by what its first column is called."""
+def _are_names(
+    row: Sequence[str],
+    above: Sequence[str],
+    *,
+    under_a_title: bool = False,
+    after: Sequence[str] = (),
+) -> bool:
+    """Whether a row of text is the names of a table: by what its first column is called.
+
+    "Limit" and "Per day" are values under "Covered", and names over numbers.
+    """
     first = next((column for column, cell in enumerate(row) if cell), 0)
-    return (
-        _says(row) > 1
-        and not _has_bare_number(row)
-        and not any(_VALUE.match(cell) for cell in row[first + 1 :] if cell)
-        and (
-            row[first].casefold() == above[first].casefold() or bool(_FIRST_NAME.match(row[first]))
-        )
-    )
+    if _says(row) < 2 or _has_bare_number(row):
+        return False
+    is_called_so = _FIRST_NAME.match(row[first]) is not None
+    if is_called_so and under_a_title and _has_bare_number(after):
+        return True
+    has_values = _is_value(row[first + 1 :])
+    return not has_values and (is_called_so or row[first].casefold() == above[first].casefold())
 
 
 def _table(
@@ -136,15 +149,17 @@ def _table(
     """What is written of the rows of one table."""
     first = next((number for number, row in enumerate(rows) if _says(row) > 1), None)
     if first is None:  # no table: lines of text, each in a cell
-        return [_text(row) for row in rows], None
-    while first + 1 < len(rows) and _is_about_the_table(rows[first], rows[first + 1]):
+        return [_text(row) for row in rows], above
+    while first + 1 < len(rows) and (
+        _is_about_the_table(rows[first], rows[first + 1])
+        or _is_a_title(rows[first], rows[first + 1])
+    ):
         first += 1
     columns = [n for n in range(len(rows[0])) if any(row[n] for row in rows[first:])]
     left, right = columns[0], columns[-1]
-    is_later = above is not None and above.left <= left and right <= above.right
-    has_names = not is_later or first > 0 or _are_names(rows[first], above.names)
-    over = [one for one in merged if one.top == first and one.right > one.left]
-    has_names = has_names or (_says(rows[first]) > 1 and bool(over) and not _is_value(rows[first]))
+    has_names = True
+    if above is not None and above.left <= left and right <= above.right:
+        has_names = _has_its_own_names(rows, merged, first, above)
     last_name = _last_of_the_names(rows, merged, first) if has_names else first - 1
     _fill(rows, merged, last_name, left)
     names = (
@@ -170,6 +185,19 @@ def _table(
     lines.insert(1, "|" + " --- |" * (right - left + 1))
     said = [*(_text(row) for row in rows[:first]), "\n".join(lines), *notes]
     return said, _Table(names, left, right, held)
+
+
+def _has_its_own_names(
+    rows: list[list[str]], merged: list[Merged], first: int, above: _Table
+) -> bool:
+    """Whether a table in the columns of the one above it begins with names."""
+    row, after = rows[first], rows[first + 1] if first + 1 < len(rows) else []
+    if _are_names(row, above.names, under_a_title=first > 0, after=after):
+        return True
+    if _is_value(row) or _has_bare_number(row):
+        return False
+    is_over_two = any(one.top == first and one.right > one.left for one in merged)
+    return is_over_two or (_has_bare_number(after) and _says(row) == _says(after))
 
 
 def _was_there(row: Sequence[str], above: _Table) -> bool:
@@ -204,6 +232,17 @@ def _is_about_the_table(row: list[str], below: list[str]) -> bool:
     )
 
 
+def _is_a_title(row: list[str], below: list[str]) -> bool:
+    """Tell "City Care Hospital | | | Tariff 2025" over "S.No | Service | …" from names."""
+    first = next((column for column, cell in enumerate(row) if cell), 0)
+    return (
+        1 < _says(row) < _says(below)
+        and _FIRST_NAME.match(row[first]) is None
+        and _FIRST_NAME.match(below[first]) is not None
+        and not _has_bare_number([*row, *below])
+    )
+
+
 def _has_bare_number(cells: Sequence[str]) -> bool:
     return any(_BARE_NUMBER.match(cell) for cell in cells)
 
@@ -213,7 +252,7 @@ def _last_of_the_names(rows: list[list[str]], merged: list[Merged], first: int) 
 
     A line belongs to them when it holds no value and no bare number, and names, in more than one
     of its columns, what a merged cell above it is over. Of a program that merges nothing: when it
-    fills columns that the line above left empty, the two fill all, and numbers come after it.
+    fills columns that the line above left empty, the two fill all, and a row comes after it.
     """
     last = first
     while last - first + 1 < NAME_LINES and last + 1 < len(rows):
@@ -226,10 +265,16 @@ def _last_of_the_names(rows: list[list[str]], merged: list[Merged], first: int) 
 def _is_a_line_of_names(rows: list[list[str]], merged: list[Merged], first: int, last: int) -> bool:
     """Whether the row after ``last`` goes on with the names."""
     line, below = rows[last], rows[last + 1]
+    begins = min(n for row in rows[first:] for n, cell in enumerate(row) if cell)
+    if below[begins]:  # a row says there what it is about: "Room rent", "Bypass surgery"
+        is_called_so = _FIRST_NAME.match(below[begins]) is not None  # "Age" under "Plan"
+        if not is_called_so or _says(line) >= _says(below):
+            return False
     if _is_value(below) or (_has_bare_number(below) and not _are_sums(below)):
         return False
+    fills = any(under and not cell for cell, under in zip(line, below, strict=True))
     over = [one for one in merged if first <= one.top <= last <= one.bottom]
-    if any(one.top == first and one.bottom > last for one in over):
+    if fills and any(one.top == first and one.bottom > last for one in over):
         return True  # "S.No" is merged down over it
     for one in over:
         named = _says(below[one.left : one.right + 1])
@@ -244,8 +289,8 @@ def _is_a_line_of_names(rows: list[list[str]], merged: list[Merged], first: int,
     after = rows[last + 2] if last + 2 < len(rows) else []
     return (
         min(_says(line), _says(below)) > 1
-        and any(under and not cell for cell, under in zip(line, below, strict=True))
-        and _has_bare_number(after)
+        and fills
+        and (_has_bare_number(after) or (not below[begins] and bool(after) and bool(after[begins])))
         and all(a or b or not c for a, b, c in zip(line, below, after, strict=True))
     )
 
