@@ -39,7 +39,7 @@ async def run(within: float, work: Callable[..., Answer], *args: object) -> Answ
     """`work(*args)` in another process: a function of a module that is quick to import.
 
     What it raises is raised here; ``NotOpened`` after `within` seconds, a crash or the memory.
-    Waiting for a turn and the start of a process are not counted against the file.
+    Waiting for a turn is not counted against the file, nor, but for a rare race, a process's start.
     """
     global _turns, _processes
     if _turns is None or _processes is None:
@@ -51,7 +51,7 @@ async def run(within: float, work: Callable[..., Answer], *args: object) -> Answ
         raise NotOpened("no turn") from None
     try:
         # 🔴 The process is started first, by itself: anyio forgets one whose start is cut off, and
-        # it would stay until the backend ends (review). anyio gives the start 20 seconds.
+        # it would stay until the backend ends (review). Another task can still take this one.
         await to_process.run_sync(os.getpid, limiter=_processes)
         with anyio.fail_after(within):
             return await to_process.run_sync(
