@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from airweave.core import aside
@@ -44,6 +45,18 @@ def _stream(body: str, about: str = "") -> str:
     return f"<<{about}/Length {len(body)}>>\nstream\n{body}\nendstream"
 
 
+def _left_behind() -> list[int]:
+    """The processes that open files and still run. Not from `ps`: the image has none."""
+    left = []
+    for child in psutil.Process().children():
+        try:
+            if any("anyio.to_process" in part for part in child.cmdline()):
+                left.append(child.pid)
+        except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            continue  # it has ended
+    return left
+
+
 async def test_work_runs_in_another_process_that_is_kept() -> None:
     first = await aside.run(20, os.getpid)
     assert first != os.getpid()
@@ -64,9 +77,7 @@ async def test_a_process_that_starts_slowly_is_not_held_against_the_file() -> No
     for _ in range(3):
         with pytest.raises(aside.NotOpened):
             await aside.run(0.01, time.sleep, 60)
-    said = subprocess.run(["ps", "-A", "-o", "ppid=,command="], capture_output=True, text=True)
-    mine = [line for line in said.stdout.splitlines() if line.split()[:1] == [str(os.getpid())]]
-    assert not [line for line in mine if "anyio.to_process" in line]
+    assert not _left_behind()
 
 
 async def test_a_file_whose_turn_does_not_come_is_left_unread(
