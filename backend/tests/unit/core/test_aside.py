@@ -45,13 +45,13 @@ def _stream(body: str, about: str = "") -> str:
     return f"<<{about}/Length {len(body)}>>\nstream\n{body}\nendstream"
 
 
-def _left_behind() -> list[int]:
+def _opening_files() -> set[int]:
     """The processes that open files and still run. Not from `ps`: the image has none."""
-    left = []
+    left = set()
     for child in psutil.Process().children():
         try:
             if any("anyio.to_process" in part for part in child.cmdline()):
-                left.append(child.pid)
+                left.add(child.pid)
         except (psutil.NoSuchProcess, psutil.ZombieProcess):
             continue  # it has ended
     return left
@@ -74,10 +74,11 @@ async def test_what_takes_too_long_is_stopped_with_its_process() -> None:
 
 async def test_a_process_that_starts_slowly_is_not_held_against_the_file() -> None:
     """🔴 A start that was cut off left its process behind for good (review)."""
+    before = _opening_files()  # those of the tests before this one: a loop that closed kept them
     for _ in range(3):
         with pytest.raises(aside.NotOpened):
             await aside.run(0.01, time.sleep, 60)
-    assert not _left_behind()
+    assert not _opening_files() - before
 
 
 async def test_a_file_whose_turn_does_not_come_is_left_unread(

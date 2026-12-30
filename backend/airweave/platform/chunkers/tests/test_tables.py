@@ -403,9 +403,9 @@ def test_line_ends_of_windows_are_seen_and_places_stay_true() -> None:
 
 
 def test_a_line_made_to_be_slow_is_not() -> None:
-    begun = time.monotonic()
+    begun = time.process_time()  # not the clock: the other workers of a run share the processors
     tables.cut("| a |\n|" + " " * 50_000 + "x\n" + "|" + "-" * 50_000 + " x|\n" + "\n" * 50_000)
-    assert time.monotonic() - begun < 1
+    assert time.process_time() - begun < 1
 
 
 def test_text_between_tables_is_left_to_the_other_chunker() -> None:
