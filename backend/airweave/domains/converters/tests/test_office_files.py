@@ -56,10 +56,12 @@ def test_the_screen_takes_what_the_api_takes() -> None:
 
 
 def _zip(*names: str) -> bytes:
+    """The same bytes at any time: they are in the tests' names, and a name with the clock in it is
+    another one in each worker of a run."""
     body = io.BytesIO()
     with zipfile.ZipFile(body, "w") as file:
         for name in names:
-            file.writestr(name, "x")
+            file.writestr(zipfile.ZipInfo(name), "x")
     return body.getvalue()
 
 
